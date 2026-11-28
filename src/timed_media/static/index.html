@@ -26,7 +26,10 @@
     <div class="dashboard" id="dashboard" hidden>
       <section class="panel playback" aria-label="Playback">
         <div class="playback-header">
-          <span id="song">No session</span>
+          <div>
+            <span id="song">No session</span>
+            <p id="round-info" hidden></p>
+          </div>
           <span id="state" class="chip" role="status">Ready</span>
         </div>
         <div class="timer">
@@ -94,6 +97,53 @@
           <div class="privacy">
             <label><input id="privacy" type="checkbox"> Audience mode</label>
           </div>
+          <details id="audio-panel">
+            <summary>Mac audio output</summary>
+            <label class="field-label" for="audio-device">Speaker connected to this Mac</label>
+            <select id="audio-device" disabled><option>No outputs loaded</option></select>
+            <div class="round-actions">
+              <button id="audio-apply" type="button" disabled>Use speaker</button>
+              <button id="audio-refresh" type="button" class="quiet">Refresh devices</button>
+            </div>
+            <p id="audio-feedback" class="field-help" role="status"></p>
+            <p class="field-help">For Spotify Connect, choose the device in Spotify.</p>
+          </details>
+        </section>
+        <section class="panel round-panel">
+          <h2>Playlist rounds</h2>
+          <label class="field-label" for="round-slot">Saved playlist</label>
+          <select id="round-slot"></select>
+          <div class="round-actions">
+            <button id="round-start" type="button" class="primary" disabled>Start from first song</button>
+            <button id="round-open" type="button" disabled>Open on Mac</button>
+            <button id="round-current" type="button" class="quiet" disabled>Use current song</button>
+          </div>
+          <p id="round-help" class="field-help" hidden></p>
+          <details id="round-editor">
+            <summary>Edit selected playlist</summary>
+            <form id="round-form">
+              <label class="field-label" for="round-name">Round name</label>
+              <input id="round-name" required maxlength="80" placeholder="e.g. 80s hits">
+              <label class="field-label" for="round-playlist">Spotify playlist link</label>
+              <input id="round-playlist" required maxlength="400" inputmode="url" autocomplete="off"
+                     placeholder="https://open.spotify.com/playlist/…">
+              <label class="field-label" for="round-first">First song link for one-click reset</label>
+              <input id="round-first" maxlength="400" inputmode="url" autocomplete="off"
+                     placeholder="https://open.spotify.com/track/…">
+              <p class="field-help">Copy both links from Spotify. Copy the song link from inside that playlist.</p>
+              <label class="field-label" for="round-pattern">Winning pattern</label>
+              <select id="round-pattern">
+                <option>One line</option><option>Two lines</option><option>Four corners</option>
+                <option>Full card</option><option>Host's choice</option>
+              </select>
+              <label class="check-label"><input id="round-shuffle" type="checkbox"> Shuffle after the first song</label>
+              <div class="round-actions">
+                <button id="round-save" type="submit">Save playlist</button>
+                <button id="round-delete" type="button" class="quiet" disabled>Remove</button>
+              </div>
+            </form>
+          </details>
+          <p id="round-feedback" class="field-help" role="status" hidden></p>
         </section>
         <section id="history-panel" class="panel history-panel">
           <div class="history-heading">

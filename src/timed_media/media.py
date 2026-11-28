@@ -3,10 +3,11 @@
 import asyncio
 from dataclasses import dataclass
 import math
+import re
 from pathlib import Path
 import sys
 import time
-from typing import Callable, Literal, Protocol
+from typing import Callable, Literal, Protocol, runtime_checkable
 
 PlayerState = Literal["playing", "paused", "stopped"]
 
@@ -37,6 +38,12 @@ class MediaBackend(Protocol):
     async def next_track(self) -> None: ...
     async def previous_track(self) -> None: ...
     async def seek(self, position: float) -> None: ...
+
+
+@runtime_checkable
+class PlaylistBackend(MediaBackend, Protocol):
+    async def cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> str: ...
+    async def show_playlist(self, playlist: str) -> None: ...
 
 
 class SpotifyAppleScriptBackend:
@@ -100,6 +107,42 @@ return playbackState & separator & trackID & separator & trackName & separator &
                     raise MediaError("Spotify did not respond before the AppleScript timeout.")
                 raise MediaError(detail or "Spotify AppleScript command failed.")
             return out.decode("utf-8", errors="replace").removesuffix("\n")
+
+    async def cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> str:
+        if not re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{22}", playlist) or not re.fullmatch(
+            r"spotify:track:[A-Za-z0-9]{22}", first_track,
+        ):
+            raise MediaError("Invalid Spotify playlist or track link.")
+        order = "true" if shuffle else "false"
+        await self._run(
+            f'set shuffling to {order}\nset repeating to false\n'
+            f'play track "{first_track}" in context "{playlist}"'
+        )
+        return first_track
+
+    async def show_playlist(self, playlist: str) -> None:
+        if not re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{22}", playlist):
+            raise MediaError("Invalid Spotify playlist link.")
+        async with self._commands:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    "/usr/bin/open", "-b", "com.spotify.client", playlist,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                )
+                try:
+                    code = await asyncio.wait_for(proc.wait(), self.timeout)
+                except (TimeoutError, asyncio.CancelledError):
+                    if proc.returncode is None:
+                        try:
+                            proc.kill()
+                        except ProcessLookupError:
+                            pass
+                    await proc.wait()
+                    raise
+            except (TimeoutError, OSError) as exc:
+                raise MediaError("Could not open the playlist in Spotify on the Mac.") from exc
+        if code:
+            raise MediaError("Could not open the playlist in Spotify on the Mac.")
 
     @staticmethod
     def parse_status(raw: str) -> PlayerStatus:
@@ -201,3 +244,15 @@ class MockMediaBackend:
         if status.track is None:
             raise MediaError("No track to seek.")
         self.position = min(status.track.duration, max(0.0, position))
+
+    async def cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> str:
+        if not self.tracks:
+            raise MediaError("No demo tracks are available.")
+        self.index = 0
+        self.position = 0.0
+        self.updated = self.clock()
+        self.state = "playing"
+        return self.tracks[0].id
+
+    async def show_playlist(self, playlist: str) -> None:
+        pass

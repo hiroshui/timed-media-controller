@@ -62,6 +62,8 @@ p { margin: .45rem 0; }
 }
 .playback-header, #artist, #timer-label, #history-empty { color: var(--muted); }
 #song { font-size: .9rem; font-weight: 680; }
+#round-info { margin: .2rem 0 0; font-size: .8rem; overflow-wrap: anywhere; }
+.playback-header > div { min-width: 0; }
 .timer {
   margin: .8rem 0 1rem;
   padding: clamp(.7rem, 2vw, 1.3rem) clamp(1rem, 4vw, 2rem) 1rem;
@@ -144,6 +146,12 @@ fieldset:disabled select, fieldset:disabled input { opacity: .72; }
 input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
 .history-heading h2 { margin: 0; }
 .quiet { background: transparent; color: var(--muted); border-color: transparent; }
+.field-label { display: block; margin: .65rem 0 .3rem; color: var(--muted); font-size: .86rem; }
+.field-help { color: var(--muted); font-size: .82rem; line-height: 1.45; }
+.round-panel select, .round-panel input:not([type="checkbox"]) { width: 100%; }
+#audio-device { width: 100%; }
+.round-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
+.check-label { display: flex; gap: .45rem; align-items: center; min-height: 44px; font-size: .86rem; }
 .history-heading button:not(:disabled):hover { border-color: var(--line); }
 #history-empty { font-size: .87rem; }
 .tracks { padding: 0; margin: 0; list-style: none; }

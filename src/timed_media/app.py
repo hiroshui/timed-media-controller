@@ -9,21 +9,27 @@ import re
 import secrets
 import subprocess
 import sys
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, Path as RoutePath, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 import uvicorn
 
+from .audio import AudioOutputs, MacAudio, MockAudio
 from .controller import Conflict, Controller, HistoryEntry, Settings, Status
 from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
 from .ownership import player_ownership
+from .playlists import MAX_PLAYLISTS, Playlist, PlaylistStore
 
 STATIC = Path(__file__).with_name("static")
 LAN_NETWORKS = tuple(ip_network(block) for block in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 ))
+
+class AudioSelection(BaseModel):
+    device: int = Field(ge=1, le=2**32 - 1, strict=True)
 
 
 def lan_ip(value: str) -> bool:
@@ -38,7 +44,17 @@ def create_app(
     hosts: set[str],
     token: str | None = None,
     mock: bool = False,
+    playlists: PlaylistStore | None = None,
 ) -> FastAPI:
+    store = playlists if playlists is not None else PlaylistStore()
+    audio_lock = asyncio.Lock()
+    audio: MacAudio | MockAudio | None = MockAudio() if mock else None
+
+    def audio_backend() -> MacAudio | MockAudio:
+        nonlocal audio
+        if audio is None:
+            audio = MacAudio()
+        return audio
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         with player_ownership(mock):
@@ -133,6 +149,47 @@ def create_app(
         await controller.clear()
         return Response(status_code=204)
 
+    Slot = Annotated[int, RoutePath(ge=1, le=MAX_PLAYLISTS)]
+
+    @app.get("/api/playlists")
+    async def list_playlists() -> dict[int, Playlist]:
+        return store.entries
+
+    @app.put("/api/playlists/{slot}")
+    async def save_playlist(slot: Slot, playlist: Playlist) -> Playlist:
+        store.update(slot, playlist)
+        return playlist
+
+    @app.delete("/api/playlists/{slot}", status_code=204)
+    async def remove_playlist(slot: Slot) -> Response:
+        store.update(slot, None)
+        return Response(status_code=204)
+
+    @app.post("/api/playlists/{slot}/open", status_code=204)
+    async def open_playlist(slot: Slot) -> Response:
+        await controller.show_playlist(store.get(slot).playlist)
+        return Response(status_code=204)
+
+    @app.post("/api/playlists/{slot}/{action}")
+    async def start_playlist(
+        slot: Slot, action: Literal["start", "use-current"], config: Settings | None = None,
+    ) -> Status:
+        plan = store.get(slot)
+        return await controller.start_playlist(
+            plan.playlist, plan.first_track, plan.shuffle, plan.name, plan.pattern, config,
+            use_current=(action == "use-current"),
+        )
+
+    @app.get("/api/audio")
+    async def audio_status() -> AudioOutputs:
+        async with audio_lock:
+            return await asyncio.to_thread(audio_backend().outputs)
+
+    @app.put("/api/audio")
+    async def audio_select(selection: AudioSelection) -> AudioOutputs:
+        async with audio_lock:
+            return await asyncio.to_thread(audio_backend().select, selection.device)
+
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
@@ -172,8 +229,14 @@ def main() -> int:
             print(f"  http://{address}:{args.port}", flush=True)
         print(f"Access token (enter in browser): {token}", flush=True)
     media = MockMediaBackend() if args.mock else SpotifyAppleScriptBackend()
+    data = Path.home() / "Library" / "Application Support" / "Timed Media Controller"
+    try:
+        playlists = PlaylistStore(None if args.mock else data / "playlists.json")
+    except MediaError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     uvicorn.run(
-        create_app(Controller(media), hosts, token, args.mock),
+        create_app(Controller(media), hosts, token, args.mock, playlists),
         host="0.0.0.0" if args.lan else "127.0.0.1",
         port=args.port, access_log=False, proxy_headers=False, workers=1,
         timeout_graceful_shutdown=8,

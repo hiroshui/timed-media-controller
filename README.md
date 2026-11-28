@@ -11,15 +11,34 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 3. Pick song duration and gap, then select **Start session**. The default is 30 seconds per song and a 3-second gap. **Continue first song** uses the current position once, then subsequent songs begin at zero. A fixed offset is clamped to leave up to one second of the track available.
 4. Use **BINGO** to pause while checking a card. **Resume** continues the remaining song or gap. **Previous**, **Next**, and **Restart song** start playback with a fresh countdown. **Stop** cancels the running session and pauses the player. Stop the server with Ctrl+C when finished.
 
-**Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes. History retains entries across Stop and Start in the same process. Stop, then use **Clear history** and confirm to reset it. Quitting the server clears all settings and history.
+**Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
 
 Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.
+
+## Plan, reset, or switch playlists
+
+1. Under **Playlist rounds**, pick an empty slot and open **Edit selected playlist**. Enter the round's name, paste the playlist's **Share → Copy link** URL, and choose the winning pattern.
+2. For one-click starts and resets, open the playlist in Spotify, find the first song in the intended order, and copy that song's link **from inside the playlist**. Save both links to the slot. The controller uses that song as the start even when **Shuffle after the first song** is enabled. Spotify repeat is turned off when using a saved cue.
+3. Pick the slot and choose **Start from first song**. To reset it, select **Stop** and choose the same action again. To switch, select **Stop**, choose another slot, and start it. Each start opens a new numbered round at Song 1. Previous rounds stay in **Full history**.
+4. If a slot has only a playlist link, choose **Open on Mac**, then select the intended song in the Spotify desktop app. Use **Use current song** to start the named round. This also works as a fallback if Spotify rejects a cue. The original **Start session** button uses the current player context without opening a named round.
+
+There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Duration and gap come from the dashboard when you start each round. A saved cue starts at position zero unless **Fixed offset** is selected.
+
+## Run a music bingo round
+
+- Give each player a distinct card generated from the playlist for that round. Announce the winning pattern before playback. A line usually means a row, column, or diagonal. Other patterns include two lines, four corners, and a full card. Agree on the free-space and tie rules in advance.
+- Play excerpts and have players mark each song they recognize. Around 20–30 seconds per excerpt is a common starting point. Run a practice excerpt if the group is new to the format.
+- When someone calls bingo, select **BINGO** and check their winning squares against the current round's played songs. If you announce a second pattern using the same cards, choose **Resume** so the played list and timer carry on. Start a new playlist round when you hand out a new set of cards. [Music Bingo Card Generator](https://musicbingogenerator.com/), [Music Bingo rules](https://www.music-bingo.org/), [Geeks Who Drink host handbook](https://sites.google.com/geekswhodrink.com/qmhandbook/music-bingo-handbook/hosting-a-music-bingo-event), [Fat City Music Bingo rules](https://www.fatcityentertainment.com/music-bingo-rules.html)
 
 ## Phone remote
 
 Run `./start.sh --lan` on the Mac and keep that terminal open. Join the same Wi-Fi from Safari or Chrome, open the private IPv4 URL printed by the app, and enter the access token printed separately underneath. In LAN mode the Mac browser also asks for the token. Tokens expire when the server restarts. If the Mac switches networks, restart the server to pick up the current addresses.
 
 Use LAN mode only on a trusted local network. It uses plain HTTP, so people who can observe that network can read the token and session data. Keep the token private and use loopback mode for public or guest Wi-Fi. Keep the server off the public internet, including router port forwarding, tunnels, and public proxies. Audience mode is a visual setting. Anyone with the LAN token can see the track and control the session.
+
+### Pick a speaker
+
+In **Session settings → Mac audio output**, refresh the list, pick a device, and choose **Use speaker**. The control sets the Mac's system playback output and works from the phone as well. Connect Bluetooth, USB, or other output devices to the Mac first. If you use Spotify Connect or a Sonos device selected through Spotify, choose that device in Spotify. The Mac output list only shows devices that macOS exposes through Core Audio.
 
 ## Emergency terminal controls
 
@@ -48,6 +67,8 @@ The UI reads `GET /api/status` for the session state, player status, track, posi
 Send `X-Timed-Media-Control: 1` with mutations and add `Authorization: Bearer <token>` to all API requests in LAN mode. Set defaults with `PUT /api/config` or pass the same JSON to `POST /api/session/start` to apply settings and start atomically. Accepted fields are `duration` (1–3600 seconds), `gap` (0–300 seconds), `start_mode` (`beginning`, `continue`, or `offset`), and `offset` (0–86400 seconds).
 
 Other POST actions are `/api/session/{pause,resume,stop}`, `/api/playback/{next,previous,restart}`, `/api/bingo`, and `/api/history/clear`. Conflicting actions return HTTP 409, validation errors return 422, and media errors return 503.
+
+`GET /api/playlists` lists saved slots. Use `PUT` or `DELETE /api/playlists/{slot}` to edit one, and `POST /api/playlists/{slot}/{open,start,use-current}` to prepare or begin a round. The start routes accept the same settings JSON as session start. `GET /api/audio` returns the Mac's output devices and selected device, and `PUT /api/audio` accepts the numeric `device` ID.
 
 ## Media terms and license
 

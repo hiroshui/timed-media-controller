@@ -83,3 +83,67 @@ def test_loopback_mode_rejects_remote_and_missing_control_header():
         assert local.post("/api/session/start").status_code == 403
     with remote:
         assert remote.get("/api/status").status_code == 403
+
+
+def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
+    from timed_media.playlists import PlaylistStore
+
+    file = tmp_path / "playlists.json"
+    store = PlaylistStore(file)
+    controller = Controller(MockMediaBackend())
+    host = "127.0.0.1:8765"
+    app = create_app(controller, {host}, mock=True, playlists=store)
+    plan = {
+        "name": "Round A", "playlist": "https://open.spotify.com/playlist/" + "A" * 22 + "?si=ignored",
+        "first_track": "https://open.spotify.com/intl-de/track/" + "B" * 22,
+        "pattern": "Four corners",
+    }
+    with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
+        for slot in range(1, 6):
+            assert client.put(f"/api/playlists/{slot}", json=plan, headers=CONTROL).status_code == 200
+        assert len(client.get("/api/playlists").json()) == 5
+        assert len(PlaylistStore(file).entries) == 5
+        assert client.post("/api/playlists/1/open", headers=CONTROL).status_code == 204
+        first = client.post("/api/playlists/1/start", json={"duration": 20}, headers=CONTROL).json()
+        assert (first["round_number"], first["song_number"], first["winning_pattern"]) == (1, 1, "Four corners")
+        assert client.post("/api/playlists/2/start", headers=CONTROL).status_code == 409
+        client.post("/api/session/stop", headers=CONTROL)
+        second = client.post("/api/playlists/1/start", headers=CONTROL).json()
+        assert (second["round_number"], second["song_number"], second["track"]["id"]) == (2, 1, "mock:1")
+        assert [row["round_number"] for row in client.get("/api/history").json()] == [1, 2]
+        assert client.delete("/api/playlists/1", headers=CONTROL).status_code == 204
+        assert len(client.get("/api/history").json()) == 2
+        assert "1" not in client.get("/api/playlists").json()
+
+
+def test_playlist_links_reject_untrusted_urls_and_accept_manual_cue():
+    _, client = setup()
+    plan = {"name": "Manual round", "playlist": "spotify:playlist:" + "A" * 22}
+    with client:
+        for invalid in (
+            "http://open.spotify.com/playlist/" + "A" * 22,
+            "https://open.spotify.com.attacker.invalid/playlist/" + "A" * 22,
+            "spotify:playlist:" + "A" * 22 + '"\nplay',
+        ):
+            assert client.put(
+                "/api/playlists/1", json=plan | {"playlist": invalid}, headers=CONTROL,
+            ).status_code == 422
+        assert client.put("/api/playlists/1", json=plan, headers=CONTROL).status_code == 200
+        assert client.post("/api/playlists/1/start", headers=CONTROL).status_code == 409
+        started = client.post("/api/playlists/1/use-current", headers=CONTROL)
+        assert started.json()["round_name"] == "Manual round"
+
+
+def test_audio_outputs_are_shared_and_require_lan_credentials():
+    host = "192.168.1.10:8765"
+    _, client = setup(host, token="test-secret", peer="192.168.1.11")
+    auth = {"Authorization": "Bearer test-secret"}
+    with client:
+        assert client.get("/api/audio").status_code == 401
+        assert client.put("/api/audio", json={"device": 2}, headers=auth).status_code == 403
+        assert client.get("/api/audio", headers=auth).json()["selected"] == 1
+        set_device = client.put("/api/audio", json={"device": 2}, headers=auth | CONTROL)
+        assert set_device.json()["selected"] == 2
+        assert client.get("/api/audio", headers=auth).json()["selected"] == 2
+        assert client.put("/api/audio", json={"device": "2"}, headers=auth | CONTROL).status_code == 422
+        assert client.put("/api/audio", json={"device": 99}, headers=auth | CONTROL).status_code == 503

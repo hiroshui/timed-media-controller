@@ -17,6 +17,12 @@ let waitingForToken = false;
 let commandError = "";
 let connectionError = "";
 let revealKey = "";
+let playlists = {};
+let playlistsFetched = -Infinity;
+let draftDirty = false;
+const roundSlot = byId("round-slot");
+let audioPending = false;
+let selectedAudio = "";
 
 function setText(id, value) {
   const element = byId(id);
@@ -108,7 +114,7 @@ function drawClock() {
 }
 
 function trackKey() {
-  return `${status?.song_number}:${status?.track?.id}`;
+  return `${status?.round_number}:${status?.song_number}:${status?.track?.id}`;
 }
 
 function showMetadata() {
@@ -136,6 +142,9 @@ function render(value) {
     byId("connection").dataset.ready = String(player_available);
   }
   setText("song", song_number ? `Song ${song_number}` : "No session");
+  byId("round-info").hidden = !status.round_name;
+  setText("round-info", status.round_name
+    ? `Round ${status.round_number} · ${status.round_name} · ${status.winning_pattern}` : "");
   byId("settings").disabled = active || commandPending;
   byId("start").hidden = active;
   byId("pause").hidden = !["playing", "gap"].includes(state);
@@ -156,6 +165,7 @@ function render(value) {
     showSettingsFields();
   }
   showMetadata();
+  renderPlaylistButtons();
   showError();
   drawClock();
 }
@@ -176,11 +186,138 @@ function historyRow(entry, full) {
   if (full) {
     const status = document.createElement("span");
     const outcome = entry.outcome[0].toUpperCase() + entry.outcome.slice(1);
-    status.textContent = `${time} · ${entry.played_seconds.toFixed(1)} s · ${outcome}`;
+    const round = entry.round_name ? `Round ${entry.round_number} · ${entry.round_name} · ` : "";
+    status.textContent = `${round}${time} · ${entry.played_seconds.toFixed(1)} s · ${outcome}`;
     info.append(status);
   }
   row.append(number, info);
   return row;
+}
+
+function renderPlaylistButtons() {
+  const saved = playlists[roundSlot.value];
+  const active = ["playing", "paused", "gap", "transitioning"].includes(status?.state);
+  byId("round-start").disabled = !saved?.first_track || active || commandPending;
+  byId("round-open").disabled = !saved || active || commandPending;
+  byId("round-current").disabled = !saved || active || commandPending;
+  byId("round-delete").disabled = !saved || commandPending;
+  byId("round-save").disabled = commandPending;
+  const help = active ? "Stop the current session before starting a playlist round."
+    : saved?.first_track ? "" : saved
+    ? "Open the playlist on the Mac, or save its first song link for one-click starts."
+    : "Add a playlist to this slot to prepare a round.";
+  setText("round-help", help);
+  byId("round-help").hidden = !help;
+}
+
+function renderPlaylists() {
+  const selected = roundSlot.value || "1";
+  const options = [];
+  for (let slot = 1; slot <= 12; slot += 1) {
+    const option = document.createElement("option");
+    option.value = slot;
+    option.textContent = `${slot} · ${playlists[slot]?.name || "Empty slot"}`;
+    options.push(option);
+  }
+  roundSlot.replaceChildren(...options);
+  roundSlot.value = selected;
+  if (!draftDirty) {
+    const saved = playlists[selected];
+    byId("round-name").value = saved?.name || "";
+    byId("round-playlist").value = saved?.playlist || "";
+    byId("round-first").value = saved?.first_track || "";
+    byId("round-pattern").value = saved?.pattern || "One line";
+    byId("round-shuffle").checked = saved?.shuffle || false;
+  }
+  renderPlaylistButtons();
+}
+
+function roundFeedback(message) {
+  setText("round-feedback", message);
+  byId("round-feedback").hidden = !message;
+}
+
+async function playlistAction(action) {
+  if (commandPending) return;
+  const slot = roundSlot.value;
+  const path = `/api/playlists/${slot}`;
+  if (action === "delete" && !window.confirm("Remove this saved playlist? Played songs remain in history.")) return;
+  commandError = "";
+  commandPending = true;
+  roundFeedback("");
+  renderPlaylistButtons();
+  buttons.forEach((button) => { button.disabled = true; });
+  try {
+    if (action === "save") {
+      playlists[slot] = await api(path, "PUT", {
+        name: byId("round-name").value,
+        playlist: byId("round-playlist").value,
+        first_track: byId("round-first").value,
+        pattern: byId("round-pattern").value,
+        shuffle: byId("round-shuffle").checked,
+      });
+      draftDirty = false;
+      renderPlaylists();
+      byId("round-editor").open = false;
+      roundFeedback("Playlist saved. It is available on other connected devices.");
+    } else if (action === "delete") {
+      await api(path, "DELETE");
+      delete playlists[slot];
+      draftDirty = false;
+      renderPlaylists();
+    } else if (action === "open") {
+      await api(`${path}/open`, "POST");
+      roundFeedback("Playlist sent to Spotify on the Mac. Select a song there, then choose Use current song.");
+    } else {
+      render(await api(`${path}/${action}`, "POST", currentConfig()));
+      byId("round-editor").open = false;
+      roundFeedback("Round started with a fresh song counter.");
+    }
+  } catch (error) {
+    roundFeedback(error.message);
+  } finally {
+    commandPending = false;
+    if (status) render(status);
+    void refresh();
+  }
+}
+
+async function refreshAudio(selectDevice = false) {
+  if (audioPending) return;
+  const menu = byId("audio-device");
+  audioPending = true;
+  byId("audio-apply").disabled = true;
+  byId("audio-refresh").disabled = true;
+  menu.disabled = true;
+  try {
+    const result = selectDevice
+      ? await api("/api/audio", "PUT", { device: Number(menu.value) })
+      : await api("/api/audio");
+    const choices = result.devices.map((device) => {
+      const option = document.createElement("option");
+      option.value = device.id;
+      option.textContent = device.name;
+      return option;
+    });
+    if (!choices.length) {
+      const option = document.createElement("option");
+      option.textContent = "No Mac outputs found";
+      option.value = "";
+      choices.push(option);
+    }
+    menu.replaceChildren(...choices);
+    const current = result.devices.find((device) => device.id === result.selected);
+    selectedAudio = current ? String(current.id) : "";
+    if (current) menu.value = selectedAudio;
+    setText("audio-feedback", current ? `Using ${current.name} on the Mac.` : "Connect a speaker to the Mac, then refresh.");
+  } catch (error) {
+    setText("audio-feedback", error.message);
+  } finally {
+    audioPending = false;
+    menu.disabled = !menu.value;
+    byId("audio-refresh").disabled = false;
+    byId("audio-apply").disabled = !menu.value || menu.value === selectedAudio;
+  }
 }
 
 async function refresh() {
@@ -193,11 +330,21 @@ async function refresh() {
     byId("dashboard").hidden = false;
     connectionError = "";
     render(value);
-    const nextHistoryKey = `${status.history_count}:${status.state}`;
+    if (performance.now() - playlistsFetched > 2000) {
+      const saved = await api("/api/playlists");
+      if (commandPending) return;
+      playlistsFetched = performance.now();
+      if (!roundSlot.options.length || JSON.stringify(saved) !== JSON.stringify(playlists)) {
+        playlists = saved;
+        renderPlaylists();
+      }
+    }
+    const nextHistoryKey = `${status.history_count}:${status.state}:${status.round_number}`;
     if (historyKey !== nextHistoryKey) {
       const rows = (await api("/api/history")).slice().reverse();
       if (commandPending) return;
-      byId("recent").replaceChildren(...rows.slice(0, 5).map((row) => historyRow(row, false)));
+      const currentRows = rows.filter((row) => row.round_number === status.round_number);
+      byId("recent").replaceChildren(...currentRows.slice(0, 5).map((row) => historyRow(row, false)));
       byId("history").replaceChildren(...rows.map((row) => historyRow(row, true)));
       byId("history-empty").hidden = rows.length > 0;
       byId("full-history").hidden = rows.length === 0;
@@ -244,6 +391,30 @@ for (const button of buttons) {
 
 for (const id of ["duration", "gap", "start-mode"]) {
   byId(id).addEventListener("change", showSettingsFields);
+}
+roundSlot.addEventListener("change", () => {
+  draftDirty = false;
+  roundFeedback("");
+  renderPlaylists();
+  byId("round-editor").open = !playlists[roundSlot.value];
+});
+byId("round-form").addEventListener("input", () => { draftDirty = true; });
+byId("round-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void playlistAction("save");
+});
+byId("audio-panel").addEventListener("toggle", () => {
+  if (byId("audio-panel").open) void refreshAudio();
+});
+byId("audio-refresh").addEventListener("click", () => void refreshAudio());
+byId("audio-apply").addEventListener("click", () => void refreshAudio(true));
+byId("audio-device").addEventListener("change", (event) => {
+  byId("audio-apply").disabled = audioPending || event.target.value === selectedAudio;
+});
+for (const [id, action] of Object.entries({
+  "round-start": "start", "round-open": "open", "round-current": "use-current", "round-delete": "delete",
+})) {
+  byId(id).addEventListener("click", () => void playlistAction(action));
 }
 byId("login").addEventListener("submit", (event) => {
   event.preventDefault();

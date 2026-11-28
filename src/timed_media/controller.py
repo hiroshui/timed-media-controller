@@ -10,7 +10,7 @@ from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .media import MediaBackend, MediaError, PlayerStatus, Track
+from .media import MediaBackend, MediaError, PlayerStatus, PlaylistBackend, Track
 
 
 class Settings(BaseModel):
@@ -44,6 +44,8 @@ class HistoryEntry:
     number: int
     track: Track
     started_at: datetime
+    round_number: int = 1
+    round_name: str | None = None
     played_seconds: float = 0
     outcome: Outcome = "playing"
 
@@ -57,6 +59,9 @@ class Status(BaseModel):
     playback_remaining: float
     gap_remaining: float
     song_number: int
+    round_number: int
+    round_name: str | None
+    winning_pattern: str | None
     config: Settings
     pause_reason: Literal["host", "bingo", "spotify"] | None
     last_error: str | None
@@ -74,6 +79,10 @@ class Controller:
         self.pause_reason: Literal["host", "bingo", "spotify"] | None = None
         self.history: list[HistoryEntry] = []
         self.entry: HistoryEntry | None = None
+        self._round_number = 1
+        self._song_number = 0
+        self._round_name: str | None = None
+        self._winning_pattern: str | None = None
         self._lock = asyncio.Lock()
         self._play_remaining = 0.0
         self._gap_remaining = 0.0
@@ -96,7 +105,10 @@ class Controller:
             position=self.player.position if self.player else 0,
             playback_remaining=max(0, self._play_remaining - (elapsed if self.state == State.PLAYING else 0)),
             gap_remaining=max(0, self._gap_remaining - (elapsed if self.state == State.GAP else 0)),
-            song_number=self.history[-1].number if self.history else 0,
+            song_number=self._song_number,
+            round_number=self._round_number,
+            round_name=self._round_name,
+            winning_pattern=self._winning_pattern,
             config=self.config,
             pause_reason=self.pause_reason,
             last_error=self.last_error,
@@ -156,7 +168,10 @@ class Controller:
             except MediaError as pause_error:
                 self.last_error += f" Pause also failed: {pause_error}"
 
-    async def _begin(self, status: PlayerStatus, position: float | None) -> None:
+    async def _begin(
+        self, status: PlayerStatus, position: float | None,
+        new_round: tuple[str, str] | None = None,
+    ) -> None:
         track = self._track(status)
         self._needs_pause = True
         if position is not None:
@@ -172,7 +187,15 @@ class Controller:
             raise MediaError("The selected track changed while starting playback. Start again.")
         if position is not None and abs(playing.position - position) > 2:
             raise MediaError("The media player did not confirm the seek. Check the playback device.")
-        self.entry = HistoryEntry(len(self.history) + 1, track, datetime.now(timezone.utc))
+        if new_round is not None:
+            if self._song_number:
+                self._round_number += 1
+            self._song_number = 0
+            self._round_name, self._winning_pattern = new_round
+        self._song_number += 1
+        self.entry = HistoryEntry(
+            self._song_number, track, datetime.now(timezone.utc), self._round_number, self._round_name,
+        )
         self.history.append(self.entry)
         self._play_remaining = self.config.duration
         self._gap_remaining = 0
@@ -346,15 +369,70 @@ class Controller:
             if self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
                 raise Conflict("Stop the session before clearing history.")
             self.history.clear()
+            self._round_number = 1
+            self._song_number = 0
+            self._round_name = self._winning_pattern = None
 
-    async def _start(self, config: Settings | None) -> None:
+    async def show_playlist(self, playlist: str) -> None:
+        async with self._lock:
+            self._check_playlist_ready()
+            assert isinstance(self.media, PlaylistBackend)
+            await self.media.show_playlist(playlist)
+
+    def _check_playlist_ready(self) -> None:
+        if self._closed:
+            raise Conflict("The controller is shutting down.")
+        if not isinstance(self.media, PlaylistBackend):
+            raise Conflict("This media player does not support Spotify playlist links.")
+        if self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
+            raise Conflict("Stop the session before changing playlists.")
+
+    async def start_playlist(
+        self, playlist: str, first_track: str, shuffle: bool, name: str, pattern: str,
+        config: Settings | None, *, use_current: bool = False,
+    ) -> Status:
+        async with self._lock:
+            self._check_playlist_ready()
+            if not first_track and not use_current:
+                raise Conflict("Save the first song's link, or open the playlist on the Mac and select a song.")
+            assert isinstance(self.media, PlaylistBackend)
+            try:
+                if use_current:
+                    await self._start(config, (name, pattern))
+                    return self.status()
+                self.state = State.TRANSITIONING
+                await self._pause_player()
+                self._needs_pause = True
+                expected = await self.media.cue_playlist(playlist, first_track, shuffle)
+                deadline = time.monotonic() + 2.5
+                while True:
+                    status = await self._probe()
+                    if status.state == "playing" and status.track and status.track.id == expected:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise MediaError("Spotify did not cue the first song. Copy its link directly from this playlist.")
+                    await asyncio.sleep(0.12)
+                if config is not None:
+                    self.config = config
+                await self._begin(status, self._offset(), (name, pattern))
+                self.last_error = None
+                return self.status()
+            except MediaError as exc:
+                await self._fail(exc)
+                raise MediaError(self.last_error) from exc
+
+    async def _start(
+        self, config: Settings | None, new_round: tuple[str, str] | None = None,
+    ) -> None:
         if self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
             raise Conflict("A session is already active.")
         status = await self._probe()
         self._track(status)
         if config is not None:
             self.config = config
-        await self._begin(status, None if self.config.start_mode == "continue" else self._offset())
+        await self._begin(
+            status, None if self.config.start_mode == "continue" else self._offset(), new_round,
+        )
         self.last_error = None
 
     async def _pause(self, reason: Literal["host", "bingo"]) -> None:
