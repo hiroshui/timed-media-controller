@@ -446,3 +446,47 @@ def test_fresh_shuffled_song_at_beginning_does_not_receive_an_extra_play(monkeyp
         assert result.song_number == 1 and result.position == 0
 
     asyncio.run(check())
+
+
+def test_next_ignores_rewound_old_track_until_spotify_reports_new_id(monkeypatch):
+    from dataclasses import replace
+
+    async def check():
+        c, media, clock, _, settings = scenario()
+        await c.command("start", settings)
+        clock.now += 5
+        original_status = media.get_status
+        original_next = media.next_track
+        original_pause = media.pause
+        pending = False
+        stale_seen = False
+        pauses = 0
+
+        async def delayed_next():
+            nonlocal pending
+            pending = True
+
+        async def status():
+            nonlocal pending, stale_seen
+            if pending and not stale_seen:
+                stale_seen = True
+                return replace(await original_status(), position=0)
+            if pending:
+                pending = False
+                await original_next()
+            return await original_status()
+
+        async def pause():
+            nonlocal pauses
+            pauses += 1
+            await original_pause()
+
+        monkeypatch.setattr(media, "next_track", delayed_next)
+        monkeypatch.setattr(media, "get_status", status)
+        monkeypatch.setattr(media, "pause", pause)
+        result = await c.command("next")
+        assert stale_seen and pauses == 0
+        assert result.state == State.PLAYING
+        assert result.track.id == "2" and result.song_number == 2
+
+    asyncio.run(check())

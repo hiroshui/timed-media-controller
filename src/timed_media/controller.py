@@ -325,26 +325,25 @@ class Controller:
     async def _begin(
         self, status: PlayerStatus, position: float | None,
         new_round: Round | None = None,
-        *, replay: HistoryEntry | None = None, fresh_playlist_start: bool = False,
+        *, replay: HistoryEntry | None = None, reuse_playing: bool = False,
     ) -> None:
         track = self._track(status)
         full_song = replay is not None and self._full_song
         self._needs_pause = True
         if position is not None:
             position = min(position, max(0, track.duration - 1))
-        if fresh_playlist_start and status.state == "playing" and (
-            position is None or abs(status.position - position) <= 0.75
-        ):
+        at_target = position is None or abs(status.position - position) <= 0.75
+        if reuse_playing and at_target and status.state == "playing":
             playing = status
         else:
-            if position is not None:
+            if position is not None and not (reuse_playing and at_target):
                 if status.state == "playing":
                     paused = await self._pause_player()
                     if self._track(paused).id != track.id:
                         raise MediaError("The selected track changed while preparing playback. Start again.")
                 await self.media.seek(position)
             await self.media.play()
-            playing = await self._wait_for_playback(True, retry_start=fresh_playlist_start)
+            playing = await self._wait_for_playback(True, retry_start=reuse_playing)
         await self._confirm_position(playing, track.id, position)
         if new_round is not None:
             self._new_round(new_round)
@@ -435,18 +434,22 @@ class Controller:
                         raise MediaError("Could not seek to the beginning before going to the previous track.")
                     await asyncio.sleep(0.08)
             await self.media.previous_track()
-        # A skip can start audio even if the player was paused.
-        await self._pause_player()
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 3
+        restart_at: float | None = None
         while True:
             after = await self._probe()
-            if after.state == "playing":
-                after = await self._pause_player()
-            if after.state != "playing" and after.track is not None and (
-                self._replaced(before, after) or before.position - after.position > 0.5
-            ):
+            now = time.monotonic()
+            if after.track and (before.track is None or before.track.id != after.track.id):
                 return after
-            if time.monotonic() >= deadline:
+            # A duplicate may have the same ID. Give Spotify time to report a
+            # different ID before trusting a return to the very beginning.
+            if after.track and before.position - after.position > 0.5 and after.position <= 0.75:
+                restart_at = restart_at if restart_at is not None else now
+            if restart_at is not None and (not after.track or after.position > now - restart_at + 1):
+                restart_at = None
+            if now >= deadline:
+                if restart_at is not None:
+                    return after
                 raise MediaError("Could not confirm a track change. Check the playlist in the player.")
             await asyncio.sleep(0.12)
 
@@ -462,7 +465,7 @@ class Controller:
         self.state = State.TRANSITIONING
         if not self._prepared_track:
             status = await self._move("next", status)
-        await self._begin(status, self._offset())
+        await self._begin(status, self._offset(), reuse_playing=True)
         self._transitioned_at = self.clock()
 
     async def _update_playing(self, before: PlayerStatus, status: PlayerStatus) -> None:
@@ -637,7 +640,7 @@ class Controller:
                 status = await self._play_playlist(round_info.playlist)
                 if config is not None:
                     self.config = config
-                await self._begin(status, self._offset(), round_info, fresh_playlist_start=True)
+                await self._begin(status, self._offset(), round_info, reuse_playing=True)
                 self.last_error = None
                 return self.status()
             except MediaError as exc:
@@ -819,7 +822,7 @@ class Controller:
         prepared = self._prepared_track or (before is not None and self._replaced(before, status))
         if action == "previous" or (action == "next" and not prepared):
             status = await self._move(action, status)
-        await self._begin(status, self._offset())
+        await self._begin(status, self._offset(), reuse_playing=True)
         self._transitioned_at = self.clock()
 
     async def command(self, action: str, config: Settings | None = None) -> Status:
