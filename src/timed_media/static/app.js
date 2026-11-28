@@ -252,13 +252,18 @@ function renderPlaylistButtons() {
   const canSwitch = status && "song_total" in status && status.state !== "transitioning"
     && status.round_slot !== Number(roundSlot.value);
   roundSlot.disabled = commandPending;
-  setText("start", saved?.settings ? "Start selected playlist" : "Start session");
+  const startLabel = saved?.settings
+    ? (saved.first_track ? "Start selected playlist" : "Open selected playlist in Spotify")
+    : "Start session";
+  setText("start", startLabel);
   byId("round-total-field").hidden = !status || !("song_total" in status);
   byId("round-total-save").disabled = !saved || !totalDirty || commandPending || backupPending;
   byId("round-start").disabled = !saved?.first_track || (active && !canSwitch) || commandPending;
   setText("round-start", active && canSwitch ? "Switch and start" : "Start from first song");
   byId("round-open").disabled = !saved || active || commandPending;
   byId("round-current").disabled = !saved || active || commandPending;
+  byId("round-copy-current").disabled = !saved || active || commandPending || backupPending
+    || !/^spotify:track:[A-Za-z0-9]{22}$/.test(status?.track?.id || "");
   byId("round-reset").disabled = !saved?.first_track || !status || commandPending || backupPending
     || status.state === "transitioning" || (active && status.round_slot !== Number(roundSlot.value));
   byId("round-delete").disabled = !saved || commandPending || backupPending;
@@ -268,7 +273,7 @@ function renderPlaylistButtons() {
   const help = active ? (canSwitch && saved?.first_track ? "Start this playlist and keep the previous round in history."
     : "Choose another playlist with a first-song link, or stop the current round.")
     : saved?.first_track ? "" : saved
-    ? "Open the playlist on the Mac, or save its first song link for one-click starts."
+    ? "Open this playlist in Spotify, then choose and save its first song to enable automatic switching."
     : "Add a playlist to this slot to prepare a round.";
   setText("round-help", help);
   byId("round-help").hidden = !help;
@@ -318,7 +323,7 @@ function confirmPlaylistAction(action, slot, playlist) {
 
 async function playlistAction(action) {
   if (commandPending) return;
-  if (backupPending && ["save", "save-total", "delete", "reset"].includes(action)) return;
+  if (backupPending && ["save", "save-total", "delete", "reset", "copy-current"].includes(action)) return;
   const slot = roundSlot.value;
   const path = `/api/playlists/${slot}`;
   const saved = playlists[slot];
@@ -326,6 +331,9 @@ async function playlistAction(action) {
   const expectedRound = status?.round_number;
   const switching = action === "start" && ["playing", "paused", "gap"].includes(status?.state);
   if (switching && !window.confirm(`Switch to “${saved?.name}” and start a new round? The previous round stays in history.`)) return;
+  if (action === "use-current" && !window.confirm(
+    `Start Spotify's currently selected song for “${saved?.name}”? Choose a song inside that playlist in Spotify first.`
+  )) return;
   if (action === "delete" || action === "reset") {
     if (!saved) return;
     confirmation = confirmPlaylistAction(action, slot, saved);
@@ -380,7 +388,19 @@ async function playlistAction(action) {
       roundFeedback("Playlist reset. Select Start from first song to begin when ready.");
     } else if (action === "open") {
       await api(`${path}/open`, "POST");
-      roundFeedback("Playlist sent to Spotify on the Mac. Select a song there, then choose Use current song.");
+      if (!saved?.first_track) byId("round-editor").open = true;
+      roundFeedback("Playlist opened on the Mac. Play its first song in Spotify, then copy it here and save the slot.");
+    } else if (action === "copy-current") {
+      const current = await api("/api/status");
+      const track = current.track;
+      if (["playing", "paused", "gap", "transitioning", "error"].includes(current.state)
+        || !/^spotify:track:[A-Za-z0-9]{22}$/.test(track?.id || "")) {
+        throw new Error("Stop the bingo round and choose a track inside this playlist in Spotify.");
+      }
+      if (!window.confirm(`Use “${track.title}” by ${track.artist} as the first song of “${saved.name}”?`)) return;
+      byId("round-first").value = track.id;
+      draftDirty = true;
+      roundFeedback("First song copied. Select Save playlist to enable automatic switching.");
     } else {
       let config;
       if (saved?.settings) {
@@ -643,7 +663,7 @@ for (const button of buttons) {
     if (commandPending) return;
     const selected = playlists[roundSlot.value];
     if (button.id === "start" && selected?.settings) {
-      await playlistAction(selected.first_track ? "start" : "use-current");
+      await playlistAction(selected.first_track ? "start" : "open");
       if (event.detail === 0 && button.hidden) byId("pause").focus();
       return;
     }
@@ -743,6 +763,7 @@ byId("audio-device").addEventListener("change", (event) => {
 for (const [id, action] of Object.entries({
   "round-start": "start", "round-open": "open", "round-current": "use-current",
   "round-delete": "delete", "round-reset": "reset", "round-total-save": "save-total",
+  "round-copy-current": "copy-current",
 })) {
   byId(id).addEventListener("click", () => void playlistAction(action));
 }

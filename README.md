@@ -13,7 +13,7 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 
 Select a saved playlist to edit its song length, gap, and start position. **Apply settings** saves those values to that slot and applies them live when it is the active round. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
-With a saved slot selected, **Start selected playlist** starts that slot with its timing. For a session previously started from the current Spotify context without a saved slot, **Apply to current playback** uses the displayed timings in that session.
+With a saved first song, **Start selected playlist** starts that slot with its timing. A slot without a first song opens the selected playlist in Spotify. For a session previously started from the current Spotify context without a saved slot, **Apply to current playback** uses the displayed timings in that session.
 
 **Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
 
@@ -28,7 +28,7 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 1. Under **Playlist rounds**, pick an empty slot and open **Edit selected playlist**. Enter the round's name, paste the playlist's **Share → Copy link** URL, and choose the winning pattern.
 2. For one-click starts and resets, open the playlist in Spotify and copy the intended first song's link **from inside the playlist**. Save both links to the slot. The saved song plays first, then Spotify shuffles. Spotify repeat is turned off when using a saved cue. Under the playlist selector, enter **Total songs** and choose **Save total** to show `Song 3 of 25`. This also updates a round already using that slot. AppleScript supplies the current track only, so this total does not determine when playback ends.
 3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. During a running or paused round, pick a different saved slot with a first-song link and choose **Switch and start**. Confirm the switch to end the previous round and start the selected one. Previous rounds stay in **Full history**.
-4. If a slot has only a playlist link, choose **Open on Mac**, then select the intended song in the Spotify desktop app. Use **Use current song** to start the named round. This also works as a fallback if Spotify rejects a cue. The original **Start session** button uses the current player context without opening a named round.
+4. If a slot has only a playlist link, choose **Open on Mac**, then play the intended first song in Spotify. Choose **Copy Spotify's current song** and **Save playlist** to enable automatic switching. Choose **Start Spotify's selected song** to use that current song immediately as a one-off start. **Start session** with no saved slot selected uses the current player context.
 
 There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Each slot keeps its own timing, and the controller loads it when starting or switching playlists. A saved cue starts at position zero unless **Fixed offset** is selected.
 
