@@ -570,6 +570,10 @@ for (const button of buttons) {
   button.addEventListener("click", async (event) => {
     if (commandPending) return;
     const path = button.dataset.action;
+    if (button.id === "stop" && !window.confirm(
+      "Sind Sie wirklich sicher, dass Sie den laufenden Durchgang stoppen möchten?\n\n"
+      + "Die Wiedergabe wird angehalten. Der bisherige Verlauf bleibt erhalten."
+    )) return;
     if (button.id === "clear" && !window.confirm("Clear the full playback history?")) return;
     commandError = "";
     commandPending = true;
