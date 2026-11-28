@@ -160,4 +160,8 @@ viewerElement("login").addEventListener("submit", (event) => {
   request.send(JSON.stringify({ pin }));
 });
 setInterval(refreshViewer, 650);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshViewer();
+});
+window.addEventListener("pageshow", refreshViewer);
 refreshViewer();

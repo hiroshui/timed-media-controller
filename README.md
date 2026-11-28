@@ -71,7 +71,7 @@ Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire 
 
 Press **BINGO** to pause and check the winning card. Press the same button again and confirm **Sicher beenden?** to finish the playlist. The TV shows the thank-you message for four seconds and then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
 
-Edit **Gästeliste und Abspann** in settings and enter one name per line. After saving, press **Willkommen** to display each guest's name for three seconds on the TV. The welcome leaves playback controls and timing as they were.
+Edit **Gästeliste und Abspann** in settings and enter one name per line. Press **Willkommen** to save any changes and display each guest's name for three seconds on the TV. The welcome leaves playback controls and timing as they were.
 
 The TV heading shows the saved playlist name. If the TV starts its screensaver, look for **Display & Sounds → Screensaver → Start Time → Never** or disable **Ambient Experience** if that is what appears. Check the TV's sleep timer if the panel goes black. A page served over the local HTTP address cannot request the browser's Screen Wake Lock. [Grundig Fire TV manual](https://manuals.grundig.com/fileadmin/Export/Manuals/TRD/01_TRD000_de.pdf), [Amazon Ambient Experience](https://digprjsurvey.amazon.com/csad/help/node/G2XGAC3JW2FRVLRF), [Screen Wake Lock secure-context requirements](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
 

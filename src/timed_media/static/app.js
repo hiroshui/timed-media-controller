@@ -468,7 +468,7 @@ function renderEventSettings() {
     byId("event-guests").value = eventSettings.guests.join("\n");
     byId("credits-message").value = eventSettings.credits_message;
   }
-  byId("welcome").disabled = eventPending || eventDirty || !eventSettings.guests.length;
+  byId("welcome").disabled = eventPending || (!eventDirty && !eventSettings.guests.length);
   byId("event-save").disabled = eventPending || !eventDirty;
 }
 
@@ -478,16 +478,21 @@ async function runEventAction(save) {
   eventPending = true;
   renderEventSettings();
   try {
-    if (save) {
+    if (save || eventDirty) {
       const guests = byId("event-guests").value.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+      const creditsMessage = byId("credits-message").value.trim();
+      if (!save && !guests.length) throw new Error("Trage mindestens einen Gast ein.");
+      if (!creditsMessage) throw new Error("Trage den Dank für den Abspann ein.");
       eventSettings = await api("/api/event", "PUT", {
-        guests, credits_message: byId("credits-message").value.trim(),
+        guests, credits_message: creditsMessage,
       });
       eventDirty = false;
+    }
+    if (save) {
       setText("event-feedback", "Gästeliste und Dank gespeichert.");
     } else {
       await api("/api/viewer/welcome", "POST");
-      setText("event-feedback", "Die Gäste werden am TV begrüßt.");
+      setText("event-feedback", `TV-Begrüßung gestartet (${eventSettings.guests.length} Namen). Lade die TV-Ansicht neu, falls sie nicht erscheint.`);
     }
   } catch (error) {
     setText("event-feedback", error.message);
