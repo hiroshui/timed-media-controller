@@ -1,0 +1,185 @@
+"""Local HTTP control and read-only status for the shared playback controller."""
+
+import argparse
+import asyncio
+from contextlib import asynccontextmanager, suppress
+from ipaddress import ip_address, ip_network
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+import uvicorn
+
+from .controller import Conflict, Controller, HistoryEntry, Settings, Status
+from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
+from .ownership import player_ownership
+
+STATIC = Path(__file__).with_name("static")
+LAN_NETWORKS = tuple(ip_network(block) for block in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+))
+
+
+def lan_ip(value: str) -> bool:
+    try:
+        return any(ip_address(value) in network for network in LAN_NETWORKS)
+    except ValueError:
+        return False
+
+
+def create_app(
+    controller: Controller,
+    hosts: set[str],
+    token: str | None = None,
+    mock: bool = False,
+) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        with player_ownership(mock):
+            worker = asyncio.create_task(controller.run())
+            try:
+                yield
+            finally:
+                await controller.shutdown()
+                worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def protect(request: Request, call_next):
+        authorities = request.headers.getlist("host")
+        host = authorities[0].lower() if len(authorities) == 1 else ""
+        origins = request.headers.getlist("origin")
+        peer = request.client.host if request.client else ""
+        if host not in hosts or (origins and origins != [f"http://{host}"]):
+            return JSONResponse({"detail": "Invalid Host or Origin."}, 403)
+        if peer != "127.0.0.1" and (token is None or not lan_ip(peer)):
+            return JSONResponse({"detail": "This address cannot access the controller."}, 403)
+        if request.url.path.startswith("/api/"):
+            authorization = request.headers.getlist("authorization")
+            if token is not None and (
+                len(authorization) != 1 or not secrets.compare_digest(
+                    authorization[0].encode("utf-8"), f"Bearer {token}".encode("ascii")
+                )
+            ):
+                return JSONResponse({"detail": "Enter the access token printed on the Mac."}, 401)
+            if request.method not in {"GET", "HEAD"} and request.headers.getlist(
+                "x-timed-media-control"
+            ) != ["1"]:
+                return JSONResponse({"detail": "Missing control request header."}, 403)
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+        )
+        return response
+
+    @app.exception_handler(Conflict)
+    async def conflict(request: Request, exc: Conflict):
+        return JSONResponse({"detail": str(exc)}, 409)
+
+    @app.exception_handler(MediaError)
+    async def unavailable(request: Request, exc: MediaError):
+        return JSONResponse({"detail": str(exc)}, 503)
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get("/api/status")
+    async def status() -> Status:
+        return controller.status()
+
+    @app.get("/api/config")
+    async def get_config() -> Settings:
+        return controller.config
+
+    @app.put("/api/config")
+    async def put_config(config: Settings) -> Status:
+        return await controller.settings(config)
+
+    @app.post("/api/session/start")
+    async def start(config: Settings | None = None) -> Status:
+        return await controller.command("start", config)
+
+    @app.post("/api/session/{action}")
+    async def session(action: Literal["pause", "resume", "stop"]) -> Status:
+        return await controller.command(action)
+
+    @app.post("/api/playback/{action}")
+    async def playback(action: Literal["next", "previous", "restart"]) -> Status:
+        return await controller.command(action)
+
+    @app.post("/api/bingo")
+    async def bingo() -> Status:
+        return await controller.command("bingo")
+
+    @app.get("/api/history")
+    async def history() -> list[HistoryEntry]:
+        return controller.history
+
+    @app.post("/api/history/clear", status_code=204)
+    async def clear() -> Response:
+        await controller.clear()
+        return Response(status_code=204)
+
+    @app.get("/")
+    async def index() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    return app
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mock", action="store_true", help="Use demo tracks")
+    parser.add_argument("--lan", action="store_true", help="Enable token-protected access on trusted Wi-Fi")
+    parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765)
+    args = parser.parse_args()
+    if not args.mock and sys.platform != "darwin":
+        parser.error("Spotify control requires macOS. Use --mock for a demo.")
+    addresses = set()
+    if args.lan:
+        try:
+            output = subprocess.check_output(["/sbin/ifconfig", "-a"], text=True, timeout=3)
+            addresses = {
+                address for address in re.findall(r"^\s+inet ([\d.]+) ", output, re.MULTILINE)
+                if lan_ip(address)
+            }
+        except (OSError, subprocess.SubprocessError) as exc:
+            parser.error(f"Could not detect LAN addresses: {exc}")
+        if not addresses:
+            parser.error("Connect the Mac to a local network before using --lan.")
+    hosts = {f"{address}:{args.port}" for address in addresses | {"127.0.0.1", "localhost"}}
+    if args.port == 80:
+        hosts.update(addresses | {"127.0.0.1", "localhost"})
+    token = secrets.token_urlsafe(32) if args.lan else None
+    print(f"Open http://127.0.0.1:{args.port}", flush=True)
+    if token:
+        print("Trusted local network only. Open one of these URLs on the phone:", flush=True)
+        for address in sorted(addresses):
+            print(f"  http://{address}:{args.port}", flush=True)
+        print(f"Access token (enter in browser): {token}", flush=True)
+    media = MockMediaBackend() if args.mock else SpotifyAppleScriptBackend()
+    uvicorn.run(
+        create_app(Controller(media), hosts, token, args.mock),
+        host="0.0.0.0" if args.lan else "127.0.0.1",
+        port=args.port, access_log=False, proxy_headers=False, workers=1,
+        timeout_graceful_shutdown=8,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

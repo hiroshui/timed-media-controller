@@ -119,6 +119,21 @@ class Controller:
         self.player = await self.media.get_status()
         return self.player
 
+    async def _wait_for_playback(self, playing: bool) -> PlayerStatus:
+        deadline = time.monotonic() + 1.5
+        while True:
+            status = await self._probe()
+            if (status.state == "playing") == playing:
+                return status
+            if time.monotonic() >= deadline:
+                verb = "start" if playing else "pause"
+                raise MediaError(f"The media player did not confirm that it could {verb}.")
+            await asyncio.sleep(0.08)
+
+    async def _pause_player(self) -> PlayerStatus:
+        await self.media.pause()
+        return await self._wait_for_playback(False)
+
     @staticmethod
     def _track(status: PlayerStatus) -> Track:
         if status.track is None:
@@ -136,7 +151,7 @@ class Controller:
         self.player = None
         if self._needs_pause:
             try:
-                await self.media.pause()
+                await self._pause_player()
                 self._needs_pause = False
             except MediaError as pause_error:
                 self.last_error += f" Pause also failed: {pause_error}"
@@ -147,10 +162,16 @@ class Controller:
         if position is not None:
             position = min(position, max(0, track.duration - 1))
             if status.state == "playing":
-                await self.media.pause()
+                paused = await self._pause_player()
+                if self._track(paused).id != track.id:
+                    raise MediaError("The selected track changed while preparing playback. Start again.")
             await self.media.seek(position)
         await self.media.play()
-        self.player = PlayerStatus("playing", track, status.position if position is None else position)
+        playing = await self._wait_for_playback(True)
+        if self._track(playing).id != track.id:
+            raise MediaError("The selected track changed while starting playback. Start again.")
+        if position is not None and abs(playing.position - position) > 2:
+            raise MediaError("The media player did not confirm the seek. Check the playback device.")
         self.entry = HistoryEntry(len(self.history) + 1, track, datetime.now(timezone.utc))
         self.history.append(self.entry)
         self._play_remaining = self.config.duration
@@ -175,15 +196,30 @@ class Controller:
         if direction == "next":
             await self.media.next_track()
         else:
+            # Some players interpret Previous from inside a song as Restart.
+            # Confirm zero first so a restart cannot look like a track change.
+            before = await self._pause_player()
+            track = self._track(before)
+            if before.position > 0.5:
+                await self.media.seek(0)
+                deadline = time.monotonic() + 1.5
+                while True:
+                    before = await self._probe()
+                    if self._track(before).id != track.id:
+                        raise MediaError("The selected track changed while preparing Previous.")
+                    if before.position <= 0.5:
+                        break
+                    if time.monotonic() >= deadline:
+                        raise MediaError("Could not seek to the beginning before going to the previous track.")
+                    await asyncio.sleep(0.08)
             await self.media.previous_track()
         # A skip can start audio even if the player was paused.
-        await self.media.pause()
+        await self._pause_player()
         deadline = time.monotonic() + 2
         while True:
             after = await self._probe()
             if after.state == "playing":
-                await self.media.pause()
-                after = await self._probe()
+                after = await self._pause_player()
             if after.state != "playing" and self._changed(before, after):
                 return after
             if time.monotonic() >= deadline:
@@ -212,8 +248,7 @@ class Controller:
         near_end = now - self._phase_start >= max(0, track.duration - before.position - 0.35)
         if changed:
             if status.state == "playing":
-                await self.media.pause()
-                status = await self._probe()
+                status = await self._pause_player()
             self._spend_play_time(now, track.duration - before.position)
             self._finish("completed" if near_end else "changed")
             self._enter_gap(True, status.position)
@@ -229,8 +264,8 @@ class Controller:
         else:
             self._spend_play_time(now)
             if self._play_remaining <= 0:
-                await self.media.pause()
-                paused = await self._probe()
+                paused = await self._pause_player()
+                self._spend_play_time(self.clock())
                 crossed_end = self._changed(status, paused)
                 if paused.track is None:
                     raise MediaError("Playback ended in the media player.")
@@ -239,8 +274,7 @@ class Controller:
 
     async def _update_gap(self, status: PlayerStatus, before: PlayerStatus | None) -> PlayerStatus:
         if status.state == "playing":
-            await self.media.pause()
-            status = await self._probe()
+            status = await self._pause_player()
         if before and self._changed(before, status):
             self._prepared_track = True
         elif status.track and status.position < self._boundary_position - 0.5:
@@ -274,10 +308,15 @@ class Controller:
                 else:
                     await self._fail(exc)
 
-    async def run(self, interval: float = 0.4) -> None:
+    async def run(self, interval: float = 0.35) -> None:
         while not self._closed:
             await self.tick()
-            await asyncio.sleep(interval)
+            status = self.status()
+            delay = interval
+            if status.state in {State.PLAYING, State.GAP}:
+                remaining = status.playback_remaining if status.state == State.PLAYING else status.gap_remaining
+                delay = min(interval, max(0.01, remaining))
+            await asyncio.sleep(delay)
 
     def _freeze(self, reason: Literal["host", "bingo", "spotify"], phase: State) -> None:
         self._paused_from = phase
@@ -326,8 +365,7 @@ class Controller:
             raise Conflict("Start a session before pausing.")
         phase = self.state
         before = self.player
-        await self.media.pause()
-        status = await self._probe()
+        status = await self._pause_player()
         if phase == State.PLAYING:
             self._spend_play_time(self.clock())
             if before and self._changed(before, status):
@@ -349,16 +387,16 @@ class Controller:
             self.state = State.GAP
         else:
             await self.media.play()
-            self.player = PlayerStatus("playing", status.track, status.position)
+            playing = await self._wait_for_playback(True)
+            if self._track(playing).id != status.track.id:
+                raise MediaError("The selected track changed while resuming playback. Start again.")
             self.state = State.PLAYING
         self._phase_start = self.clock()
         self.pause_reason = None
 
     async def _stop(self) -> None:
         if self._needs_pause:
-            await self.media.pause()
-            if self.player:
-                self.player = PlayerStatus("paused", self.player.track, self.player.position)
+            await self._pause_player()
             self._needs_pause = False
         if self.state == State.PLAYING:
             self._spend_play_time(self.clock())

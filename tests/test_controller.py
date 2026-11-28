@@ -153,3 +153,52 @@ def test_backend_failure_stops_scheduler(monkeypatch):
         assert c.history[0].outcome == "error"
         assert (await step(100)).history_count == 1
     asyncio.run(check())
+
+
+def test_waits_for_pause_confirmation(monkeypatch):
+    async def check():
+        c, media, _, step, settings = scenario()
+        await c.command("start", settings)
+        await step(2)
+        original = media.get_status
+        pending = False
+
+        async def delayed_pause():
+            nonlocal pending
+            pending = True
+
+        async def report():
+            nonlocal pending
+            status = await original()
+            if pending:
+                pending = False
+                media.state = "paused"
+            return status
+
+        monkeypatch.setattr(media, "pause", delayed_pause)
+        monkeypatch.setattr(media, "get_status", report)
+        status = await c.command("bingo")
+        assert status.state == State.PAUSED
+        assert status.player_state == "paused"
+        assert status.playback_remaining == 8
+    asyncio.run(check())
+
+
+def test_previous_handles_players_that_restart_from_inside_song(monkeypatch):
+    async def check():
+        c, media, _, step, _ = scenario()
+        await c.command("start", Settings(start_mode="offset", offset=30))
+        await c.command("next")
+        await step(1)
+        original = media.previous_track
+
+        async def previous():
+            if (await media.get_status()).position > 3:
+                await media.seek(0)
+            else:
+                await original()
+
+        monkeypatch.setattr(media, "previous_track", previous)
+        result = await c.command("previous")
+        assert result.track.id == "1" and result.position == 30
+    asyncio.run(check())
