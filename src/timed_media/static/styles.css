@@ -151,6 +151,8 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; accent-colo
 .round-panel select, .round-panel input:not([type="checkbox"]) { width: 100%; }
 #audio-device { width: 100%; }
 .round-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
+.viewer-controls { justify-content: space-between; align-items: center; }
+.viewer-controls a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); }
 .check-label { display: flex; gap: .45rem; align-items: center; min-height: 44px; font-size: .86rem; }
 .history-heading button:not(:disabled):hover { border-color: var(--line); }
 #history-empty { font-size: .87rem; }

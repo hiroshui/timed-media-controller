@@ -1,6 +1,7 @@
 """Saved Spotify playlist and cue links for the host's round plan."""
 
 import json
+import logging
 from pathlib import Path
 import re
 import tempfile
@@ -13,6 +14,7 @@ from .media import MediaError
 
 MAX_PLAYLISTS = 12
 PlaylistSlot = Annotated[int, Field(ge=1, le=MAX_PLAYLISTS)]
+logger = logging.getLogger(__name__)
 
 
 def spotify_id(value: str, kind: str) -> str:
@@ -60,19 +62,55 @@ class PlaylistBackup(BaseModel):
     playlists: dict[PlaylistSlot, Playlist] = Field(max_length=MAX_PLAYLISTS)
 
 
+class PlaylistSeed(Playlist):
+    slot: PlaylistSlot
+
+
 class PlaylistStore:
     def __init__(self, path: Path | None = None):
         self.path = path
         self.entries: dict[int, Playlist] = {}
+        self.seeded_files: set[str] = set()
         if path and path.exists():
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
+                if "version" in raw:
+                    files = raw.pop("seeded_files", [])
+                    if not isinstance(files, list) or not all(isinstance(name, str) for name in files):
+                        raise ValueError("Invalid playlist seed file record.")
+                    self.seeded_files = set(files)
+                    raw = PlaylistBackup.model_validate(raw).playlists
                 self.entries = {
                     int(slot): Playlist.model_validate(entry)
                     for slot, entry in raw.items() if 1 <= int(slot) <= MAX_PLAYLISTS
                 }
             except (OSError, ValueError, AttributeError, TypeError) as exc:
                 raise MediaError(f"Could not read the saved playlist plan at {path}: {exc}") from exc
+
+    def load_seeds(self, directory: Path) -> None:
+        entries = self.entries.copy()
+        loaded = self.seeded_files.copy()
+        for file in sorted(directory.glob("*.json")):
+            if file.name in loaded or not file.is_file():
+                continue
+            try:
+                raw = json.loads(file.read_text(encoding="utf-8-sig"))
+                if isinstance(raw, dict) and "slot" in raw:
+                    seed = PlaylistSeed.model_validate(raw)
+                    incoming = {seed.slot: Playlist.model_validate(seed.model_dump(exclude={"slot"}))}
+                else:
+                    incoming = PlaylistBackup.model_validate(raw).playlists
+            except (OSError, ValueError) as exc:
+                logger.warning("Could not load playlist seed %s: %s", file.name, exc)
+                continue
+            for slot, playlist in incoming.items():
+                if slot in entries:
+                    logger.info("Playlist seed %s skipped occupied slot %s", file.name, slot)
+                else:
+                    entries[slot] = playlist
+            loaded.add(file.name)
+        if loaded != self.seeded_files:
+            self._save(entries, loaded)
 
     def get(self, slot: int) -> Playlist:
         try:
@@ -89,6 +127,9 @@ class PlaylistStore:
         self.replace(next_entries)
 
     def replace(self, next_entries: dict[int, Playlist]) -> None:
+        self._save(next_entries, self.seeded_files)
+
+    def _save(self, next_entries: dict[int, Playlist], seeded_files: set[str]) -> None:
         if self.path:
             pending = None
             try:
@@ -97,7 +138,8 @@ class PlaylistStore:
                     mode="w", encoding="utf-8", dir=self.path.parent, delete=False,
                 ) as file:
                     pending = Path(file.name)
-                    json.dump({key: entry.model_dump() for key, entry in next_entries.items()}, file)
+                    backup = PlaylistBackup(version=1, playlists=next_entries).model_dump()
+                    json.dump({**backup, "seeded_files": sorted(seeded_files)}, file)
                 pending.replace(self.path)
             except OSError as exc:
                 raise MediaError(f"Could not save the playlist plan: {exc}") from exc
@@ -105,3 +147,4 @@ class PlaylistStore:
                 if pending:
                     pending.unlink(missing_ok=True)
         self.entries = next_entries
+        self.seeded_files = seeded_files

@@ -202,3 +202,41 @@ def test_previous_handles_players_that_restart_from_inside_song(monkeypatch):
         result = await c.command("previous")
         assert result.track.id == "1" and result.position == 30
     asyncio.run(check())
+
+
+def test_playing_duration_adjusts_for_time_already_played():
+    async def check():
+        c, _, clock, step, settings = scenario()
+        await c.command("start", settings)
+        await step(4)
+        clock.now += 1
+        changed = await c.settings(Settings(duration=20, gap=3))
+        assert changed.playback_remaining == 15
+        assert (await step(14)).state == State.PLAYING
+        assert (await c.settings(Settings(duration=15, gap=3))).playback_remaining == 0
+        assert (await step(0)).state == State.GAP
+        assert c.history[0].played_seconds == 19
+    asyncio.run(check())
+
+
+def test_shortened_paused_excerpt_and_updated_paused_gap_do_not_resume_the_old_song():
+    async def check():
+        c, media, _, step, settings = scenario()
+        await c.command("start", settings)
+        await step(6)
+        await c.command("bingo")
+        changed = await c.settings(Settings(duration=5, gap=6))
+        assert changed.playback_remaining == 0 and changed.state == State.PAUSED
+        assert (await c.command("resume")).state == State.GAP
+        assert (await media.get_status()).state == "paused"
+        await step(4)
+        await c.command("pause")
+        changed = await c.settings(Settings(duration=10, gap=2))
+        assert changed.gap_remaining == 0 and changed.paused_from == State.GAP
+        assert (await step(100)).state == State.PAUSED
+        changed = await c.settings(Settings(duration=10, gap=7))
+        assert changed.gap_remaining == 3
+        await c.command("resume")
+        assert (await step(2)).gap_remaining == 1
+        assert (await step(1)).track.id == "2"
+    asyncio.run(check())

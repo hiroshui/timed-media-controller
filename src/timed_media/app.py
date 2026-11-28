@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 import uvicorn
 
 from .audio import AudioOutputs, MacAudio, MockAudio
-from .controller import Conflict, Controller, HistoryEntry, Settings, Status
+from .controller import Conflict, Controller, HistoryEntry, Round, Settings, Status, ViewerStatus
 from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
 from .ownership import player_ownership
 from .playlists import MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore
@@ -30,6 +30,22 @@ LAN_NETWORKS = tuple(ip_network(block) for block in (
 
 class AudioSelection(BaseModel):
     device: int = Field(ge=1, le=2**32 - 1, strict=True)
+
+
+class PlaylistConfirmation(BaseModel):
+    confirm: str = Field(max_length=80)
+    playlist: str = Field(max_length=400)
+
+
+class PlaylistReset(PlaylistConfirmation):
+    expected_round: int = Field(ge=1, strict=True)
+    first_track: str = Field(max_length=400)
+
+
+class ViewerDisclosure(BaseModel):
+    reveal: bool = Field(strict=True)
+    round_number: int = Field(ge=1, strict=True)
+    song_number: int = Field(ge=1, strict=True)
 
 
 def lan_ip(value: str) -> bool:
@@ -45,6 +61,8 @@ def create_app(
     token: str | None = None,
     mock: bool = False,
     playlists: PlaylistStore | None = None,
+    seed_dir: Path | None = None,
+    viewer_token: str | None = None,
 ) -> FastAPI:
     store = playlists if playlists is not None else PlaylistStore()
     audio_lock = asyncio.Lock()
@@ -58,6 +76,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         with player_ownership(mock):
+            if seed_dir is not None:
+                store.load_seeds(seed_dir)
             worker = asyncio.create_task(controller.run())
             try:
                 yield
@@ -81,9 +101,10 @@ def create_app(
             return JSONResponse({"detail": "This address cannot access the controller."}, 403)
         if request.url.path.startswith("/api/"):
             authorization = request.headers.getlist("authorization")
-            if token is not None and (
+            required = (viewer_token or token) if request.url.path == "/api/viewer" else token
+            if required is not None and (
                 len(authorization) != 1 or not secrets.compare_digest(
-                    authorization[0].encode("utf-8"), f"Bearer {token}".encode("ascii")
+                    authorization[0].encode("utf-8"), f"Bearer {required}".encode("ascii")
                 )
             ):
                 return JSONResponse({"detail": "Enter the access token printed on the Mac."}, 401)
@@ -115,6 +136,16 @@ def create_app(
     @app.get("/api/status")
     async def status() -> Status:
         return controller.status()
+
+    @app.get("/api/viewer")
+    async def viewer_status() -> ViewerStatus:
+        return controller.viewer_status()
+
+    @app.post("/api/viewer/reveal")
+    async def viewer_reveal(disclosure: ViewerDisclosure) -> Status:
+        return await controller.reveal_to_viewers(
+            disclosure.reveal, disclosure.round_number, disclosure.song_number,
+        )
 
     @app.get("/api/config")
     async def get_config() -> Settings:
@@ -170,7 +201,10 @@ def create_app(
         return playlist
 
     @app.delete("/api/playlists/{slot}", status_code=204)
-    async def remove_playlist(slot: Slot) -> Response:
+    async def remove_playlist(slot: Slot, confirmation: PlaylistConfirmation) -> Response:
+        plan = store.get(slot)
+        if (plan.name, plan.playlist) != (confirmation.confirm, confirmation.playlist):
+            raise Conflict("The playlist changed or its name does not match. Review the slot and try again.")
         store.update(slot, None)
         return Response(status_code=204)
 
@@ -179,13 +213,23 @@ def create_app(
         await controller.show_playlist(store.get(slot).playlist)
         return Response(status_code=204)
 
+    @app.post("/api/playlists/{slot}/reset")
+    async def reset_playlist(slot: Slot, reset: PlaylistReset) -> Status:
+        plan = store.get(slot)
+        if (plan.name, plan.playlist, plan.first_track) != (reset.confirm, reset.playlist, reset.first_track):
+            raise Conflict("The playlist changed or its name does not match. Review the slot and try again.")
+        return await controller.reset_playlist(
+            Round(slot, plan.playlist, plan.name, plan.pattern),
+            plan.first_track, plan.shuffle, reset.expected_round,
+        )
+
     @app.post("/api/playlists/{slot}/{action}")
     async def start_playlist(
         slot: Slot, action: Literal["start", "use-current"], config: Settings | None = None,
     ) -> Status:
         plan = store.get(slot)
         return await controller.start_playlist(
-            plan.playlist, plan.first_track, plan.shuffle, plan.name, plan.pattern, config,
+            Round(slot, plan.playlist, plan.name, plan.pattern), plan.first_track, plan.shuffle, config,
             use_current=(action == "use-current"),
         )
 
@@ -202,6 +246,10 @@ def create_app(
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/viewer")
+    async def viewer() -> FileResponse:
+        return FileResponse(STATIC / "viewer.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
@@ -231,12 +279,15 @@ def main() -> int:
     if args.port == 80:
         hosts.update(addresses | {"127.0.0.1", "localhost"})
     token = secrets.token_urlsafe(32) if args.lan else None
+    viewer_token = secrets.token_urlsafe(12) if args.lan else None
     print(f"Open http://127.0.0.1:{args.port}", flush=True)
     if token:
         print("Trusted local network only. Open one of these URLs on the phone:", flush=True)
         for address in sorted(addresses):
             print(f"  http://{address}:{args.port}", flush=True)
+            print(f"  TV: http://{address}:{args.port}/viewer", flush=True)
         print(f"Access token (enter in browser): {token}", flush=True)
+        print(f"TV viewer token (read-only): {viewer_token}", flush=True)
     media = MockMediaBackend() if args.mock else SpotifyAppleScriptBackend()
     data = Path.home() / "Library" / "Application Support" / "Timed Media Controller"
     try:
@@ -245,7 +296,10 @@ def main() -> int:
         print(exc, file=sys.stderr)
         return 1
     uvicorn.run(
-        create_app(Controller(media), hosts, token, args.mock, playlists),
+        create_app(
+            Controller(media), hosts, token, args.mock, playlists,
+            Path.cwd() / "playlists", viewer_token=viewer_token,
+        ),
         host="0.0.0.0" if args.lan else "127.0.0.1",
         port=args.port, access_log=False, proxy_headers=False, workers=1,
         timeout_graceful_shutdown=8,

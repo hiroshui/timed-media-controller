@@ -11,6 +11,8 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 3. Pick song duration and gap, then select **Start session**. The default is 30 seconds per song and a 3-second gap. **Continue first song** uses the current position once, then subsequent songs begin at zero. A fixed offset is clamped to leave up to one second of the track available.
 4. Use **BINGO** to pause while checking a card. **Resume** continues the remaining song or gap. **Previous**, **Next**, and **Restart song** start playback with a fresh countdown. **Stop** cancels the running session and pauses the player. Stop the server with Ctrl+C when finished.
 
+Use **Apply settings** to change the duration or gap during a session. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
+
 **Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
 
 Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.
@@ -19,12 +21,29 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 
 1. Under **Playlist rounds**, pick an empty slot and open **Edit selected playlist**. Enter the round's name, paste the playlist's **Share → Copy link** URL, and choose the winning pattern.
 2. For one-click starts and resets, open the playlist in Spotify, find the first song in the intended order, and copy that song's link **from inside the playlist**. Save both links to the slot. The controller uses that song as the start even when **Shuffle after the first song** is enabled. Spotify repeat is turned off when using a saved cue.
-3. Pick the slot and choose **Start from first song**. To reset it, select **Stop** and choose the same action again. To switch, select **Stop**, choose another slot, and start it. Each start opens a new numbered round at Song 1. Previous rounds stay in **Full history**.
+3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. Choose **Start from first song** when ready. To switch, select **Stop**, choose another slot, and start it. Previous rounds stay in **Full history**.
 4. If a slot has only a playlist link, choose **Open on Mac**, then select the intended song in the Spotify desktop app. Use **Use current song** to start the named round. This also works as a fallback if Spotify rejects a cue. The original **Start session** button uses the current player context without opening a named round.
 
 There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Duration and gap come from the dashboard when you start each round. A saved cue starts at position zero unless **Fixed offset** is selected.
 
 Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, and shuffle settings. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
+
+To remove a slot, open **Edit selected playlist → Delete playlist**, confirm the prompt, then type the exact playlist name. The current playback and earlier history remain available.
+
+### Local starter playlists
+
+Create a `playlists/` directory in the repository and drop one or more exported JSON backups into it. You can also add one playlist per file using the fields below. On startup, each new filename fills the free slots it specifies. Saved slots take precedence, and later app edits and deletions survive restarts. To seed another slot, use a new filename and a free slot number from 1 to 12. Git ignores the entire directory.
+
+```json
+{
+  "slot": 5,
+  "name": "80s round",
+  "playlist": "https://open.spotify.com/playlist/AAAAAAAAAAAAAAAAAAAAAA",
+  "first_track": "https://open.spotify.com/track/BBBBBBBBBBBBBBBBBBBBBB",
+  "pattern": "Three lines",
+  "shuffle": false
+}
+```
 
 ## Run a music bingo round
 
@@ -37,6 +56,10 @@ Use **Export JSON** in **Playlist rounds** to download all saved slots, includin
 Run `./start.sh --lan` on the Mac and keep that terminal open. Join the same Wi-Fi from Safari or Chrome, open the private IPv4 URL printed by the app, and enter the access token printed separately underneath. In LAN mode the Mac browser also asks for the token. Tokens expire when the server restarts. If the Mac switches networks, restart the server to pick up the current addresses.
 
 Use LAN mode only on a trusted local network. It uses plain HTTP, so people who can observe that network can read the token and session data. Keep the token private and use loopback mode for public or guest Wi-Fi. Keep the server off the public internet, including router port forwarding, tunnels, and public proxies. Audience mode is a visual setting. Anyone with the LAN token can see the track and control the session.
+
+### TV viewer
+
+Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate **TV viewer token** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
 ### Pick a speaker
 
@@ -70,7 +93,9 @@ Send `X-Timed-Media-Control: 1` with mutations and add `Authorization: Bearer <t
 
 Other POST actions are `/api/session/{pause,resume,stop}`, `/api/playback/{next,previous,restart}`, `/api/bingo`, and `/api/history/clear`. Conflicting actions return HTTP 409, validation errors return 422, and media errors return 503.
 
-`GET /api/playlists` lists saved slots. `GET /api/playlists/export` returns the versioned JSON backup, and `PUT /api/playlists` validates that format and replaces all saved slots. Use `PUT` or `DELETE /api/playlists/{slot}` to edit one, and `POST /api/playlists/{slot}/{open,start,use-current}` to prepare or begin a round. The start routes accept the same settings JSON as session start. `GET /api/audio` returns the Mac's output devices and selected device, and `PUT /api/audio` accepts the numeric `device` ID.
+`GET /api/playlists` lists saved slots. `GET /api/playlists/export` returns the versioned JSON backup, and `PUT /api/playlists` validates that format and replaces all saved slots. Use `PUT` or `DELETE /api/playlists/{slot}` to edit one, and `POST /api/playlists/{slot}/{open,start,use-current,reset}` to prepare, begin, or reset a round. Delete and reset require a JSON confirmation with the exact playlist name and URI. The start routes accept the same settings JSON as session start. `GET /api/audio` returns the Mac's output devices and selected device, and `PUT /api/audio` accepts the numeric `device` ID.
+
+`GET /api/viewer` returns the read-only view under the separate TV token. `POST /api/viewer/reveal` requires the host token and the current round and song numbers for the visibility change.
 
 ## Media terms and license
 

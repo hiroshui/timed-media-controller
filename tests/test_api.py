@@ -111,7 +111,10 @@ def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
         second = client.post("/api/playlists/1/start", headers=CONTROL).json()
         assert (second["round_number"], second["song_number"], second["track"]["id"]) == (2, 1, "mock:1")
         assert [row["round_number"] for row in client.get("/api/history").json()] == [1, 2]
-        assert client.delete("/api/playlists/1", headers=CONTROL).status_code == 204
+        assert client.request(
+            "DELETE", "/api/playlists/1", headers=CONTROL,
+            json={"confirm": plan["name"], "playlist": "spotify:playlist:" + "A" * 22},
+        ).status_code == 204
         assert len(client.get("/api/history").json()) == 2
         assert "1" not in client.get("/api/playlists").json()
 
@@ -199,3 +202,99 @@ def test_playlist_backups_keep_lan_auth_and_control_header_requirements():
         assert client.put("/api/playlists", json=backup, headers=CONTROL).status_code == 401
         assert client.put("/api/playlists", json=backup, headers=auth).status_code == 403
         assert client.put("/api/playlists", json=backup, headers=auth | CONTROL).status_code == 200
+
+
+def test_reset_and_delete_require_current_playlist_name_and_reset_keeps_history():
+    _, client = setup()
+    plan = {"name": "Round A", "playlist": "spotify:playlist:" + "A" * 22,
+            "first_track": "spotify:track:" + "B" * 22}
+    with client:
+        for slot, name in [(1, "Round A"), (2, "Other round")]:
+            client.put(f"/api/playlists/{slot}", json=plan | {"name": name}, headers=CONTROL).raise_for_status()
+        client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
+        client.post("/api/playback/next", headers=CONTROL).raise_for_status()
+        reset = {"confirm": plan["name"], "playlist": plan["playlist"],
+                 "first_track": plan["first_track"], "expected_round": 1}
+        assert client.post("/api/playlists/1/reset", headers=CONTROL).status_code == 422
+        assert client.post("/api/playlists/1/reset", json=reset | {"confirm": "Wrong"}, headers=CONTROL).status_code == 409
+        assert client.post("/api/playlists/2/reset", json=reset | {"confirm": "Other round"}, headers=CONTROL).status_code == 409
+        assert client.get("/api/status").json()["song_number"] == 2
+        result = client.post("/api/playlists/1/reset", json=reset, headers=CONTROL).raise_for_status().json()
+        assert (result["state"], result["player_state"], result["song_number"]) == ("stopped", "paused", 0)
+        assert result["track"]["id"] == "mock:1" and result["position"] == 0
+        assert result["round_number"] == 2 and result["history_count"] == 2
+        assert client.post("/api/playlists/1/reset", json=reset, headers=CONTROL).status_code == 409
+        restarted = client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status().json()
+        assert (restarted["round_number"], restarted["song_number"]) == (2, 1)
+        deletion = {"confirm": plan["name"], "playlist": plan["playlist"]}
+        assert client.delete("/api/playlists/1", headers=CONTROL).status_code == 422
+        assert client.request(
+            "DELETE", "/api/playlists/1", json=deletion | {"confirm": "Wrong"}, headers=CONTROL,
+        ).status_code == 409
+        assert client.request(
+            "DELETE", "/api/playlists/1", json=deletion, headers=CONTROL,
+        ).status_code == 204
+        assert client.get("/api/status").json()["state"] == "playing"
+
+
+def test_tv_token_can_read_only_sanitized_status_and_host_controls_reveal():
+    controller = Controller(MockMediaBackend())
+    host = "192.168.1.10:8765"
+    app = create_app(controller, {host}, token="host", viewer_token="tv", mock=True)
+    control = {"Authorization": "Bearer host"} | CONTROL
+    viewer = {"Authorization": "Bearer tv"}
+    with TestClient(app, base_url=f"http://{host}", client=("192.168.1.11", 50000)) as client:
+        assert client.get("/viewer").status_code == 200
+        assert client.get("/api/viewer", headers=control).status_code == 401
+        assert client.get("/api/status", headers=viewer).status_code == 401
+        assert client.get("/api/history", headers=viewer).status_code == 401
+        assert client.get("/api/playlists", headers=viewer).status_code == 401
+        assert client.post("/api/session/stop", headers=viewer | CONTROL).status_code == 401
+        client.post("/api/session/start", headers=control).raise_for_status()
+        status = client.get("/api/viewer", headers=viewer).json()
+        assert status["song_number"] == 1 and status["title"] is None and status["artist"] is None
+        assert "track" not in status and "config" not in status
+        payload = {"reveal": True, "round_number": 1, "song_number": 1}
+        assert client.post("/api/viewer/reveal", headers=viewer | CONTROL, json=payload).status_code == 401
+        client.post("/api/viewer/reveal", headers=control, json=payload).raise_for_status()
+        assert client.get("/api/viewer", headers=viewer).json()["title"] == "Midnight Drive"
+        client.post("/api/viewer/reveal", headers=control, json=payload | {"reveal": False}).raise_for_status()
+        assert client.get("/api/viewer", headers=viewer).json()["title"] is None
+        client.post("/api/viewer/reveal", headers=control, json=payload).raise_for_status()
+        client.post("/api/playback/next", headers=control).raise_for_status()
+        assert client.get("/api/viewer", headers=viewer).json()["title"] is None
+        assert client.post("/api/viewer/reveal", headers=control, json=payload).status_code == 409
+
+
+def test_startup_seeds_fill_empty_slots_once_and_preserve_local_changes(tmp_path):
+    import json
+
+    from timed_media.playlists import PlaylistStore
+
+    data = tmp_path / "data.json"
+    seeds = tmp_path / "playlists"
+    seeds.mkdir()
+    legacy = {"name": "Existing", "playlist": "spotify:playlist:" + "A" * 22}
+    data.write_text(json.dumps({"1": legacy}))
+    (seeds / "01-plan.json").write_text(json.dumps(
+        {"version": 1, "playlists": {"1": legacy | {"name": "Would overwrite"}, "7": legacy | {"name": "Seeded"}}}
+    ))
+    (seeds / "02-single.json").write_text(json.dumps(legacy | {"slot": 8, "name": "Single seed"}))
+    (seeds / "03-invalid.json").write_text("not json")
+    store = PlaylistStore(data)
+    app = create_app(Controller(MockMediaBackend()), {"127.0.0.1:8765"}, mock=True, playlists=store, seed_dir=seeds)
+    with TestClient(app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50000)) as client:
+        slots = client.get("/api/playlists").json()
+        assert {slot: plan["name"] for slot, plan in slots.items()} == {
+            "1": "Existing", "7": "Seeded", "8": "Single seed",
+        }
+        client.put("/api/playlists/7", headers=CONTROL, json=legacy | {"name": "Edited"}).raise_for_status()
+        client.request("DELETE", "/api/playlists/8", headers=CONTROL, json={
+            "confirm": "Single seed", "playlist": legacy["playlist"],
+        }).raise_for_status()
+    new_store = PlaylistStore(data)
+    new_store.load_seeds(seeds)
+    assert {slot: plan.name for slot, plan in new_store.entries.items()} == {1: "Existing", 7: "Edited"}
+    (seeds / "04-new.json").write_text(json.dumps(legacy | {"slot": 9, "name": "New"}))
+    new_store.load_seeds(seeds)
+    assert new_store.entries[9].name == "New"

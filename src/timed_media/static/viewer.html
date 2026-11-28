@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Bingo · TV View</title>
+  <link rel="stylesheet" href="/static/viewer.css">
+  <script defer src="/static/viewer.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Music Bingo</h1>
+      <p id="viewer-state" role="status">Connecting…</p>
+    </header>
+    <form id="viewer-login" hidden>
+      <label for="viewer-token">Enter the TV viewer token from the Mac</label>
+      <div>
+        <input id="viewer-token" type="password" autocomplete="off" required>
+        <button type="submit">Open TV view</button>
+      </div>
+    </form>
+    <section id="viewer-display" aria-label="Round status" hidden>
+      <p id="viewer-round"></p>
+      <p id="viewer-time" aria-labelledby="viewer-time-label">0:00</p>
+      <p id="viewer-time-label">Song time remaining</p>
+      <h2 id="viewer-title">Song hidden</h2>
+      <p id="viewer-artist"></p>
+    </section>
+  </main>
+</body>
+</html>

@@ -11,6 +11,7 @@ let status;
 let fetchedAt = 0;
 let historyKey = "";
 let configKey = "";
+let settingsDirty = false;
 let requestPending = false;
 let commandPending = false;
 let waitingForToken = false;
@@ -98,7 +99,7 @@ function currentConfig() {
 
 function drawClock() {
   if (!status) return;
-  const gap = status.state === "gap" || status.gap_remaining > 0;
+  const gap = status.state === "gap" || status.paused_from === "gap" || status.gap_remaining > 0;
   const running = status.state === "playing" || status.state === "gap";
   const ready = ["idle", "stopped", "error"].includes(status.state);
   const elapsed = running ? (performance.now() - fetchedAt) / 1000 : 0;
@@ -143,11 +144,12 @@ function render(value) {
     setText("connection", player_available ? "Player connected" : "Player unavailable");
     byId("connection").dataset.ready = String(player_available);
   }
-  setText("song", song_number ? `Song ${song_number}` : "No session");
+  setText("song", song_number ? `Song ${song_number}` : status.round_name ? "Ready for song 1" : "No session");
   byId("round-info").hidden = !status.round_name;
   setText("round-info", status.round_name
     ? `Round ${status.round_number} · ${status.round_name} · ${status.winning_pattern}` : "");
-  byId("settings").disabled = active || commandPending;
+  byId("settings").disabled = commandPending;
+  byId("settings-apply").disabled = !settingsDirty || commandPending;
   byId("start").hidden = active;
   byId("pause").hidden = !["playing", "gap"].includes(state);
   byId("resume").hidden = state !== "paused";
@@ -157,8 +159,10 @@ function render(value) {
     byId(id).disabled = !active || commandPending || state === "transitioning";
   }
   byId("clear").disabled = active || commandPending || status.history_count === 0;
+  byId("viewer-reveal").disabled = !song_number || commandPending || state === "transitioning";
+  setText("viewer-reveal", status.viewer_revealed ? "Hide on TV" : "Reveal on TV");
   const nextConfigKey = JSON.stringify(config);
-  if (nextConfigKey !== configKey) {
+  if (!settingsDirty && nextConfigKey !== configKey) {
     configKey = nextConfigKey;
     setPreset("duration", config.duration);
     setPreset("gap", config.gap);
@@ -202,6 +206,8 @@ function renderPlaylistButtons() {
   byId("round-start").disabled = !saved?.first_track || active || commandPending;
   byId("round-open").disabled = !saved || active || commandPending;
   byId("round-current").disabled = !saved || active || commandPending;
+  byId("round-reset").disabled = !saved?.first_track || !status || commandPending || backupPending
+    || status.state === "transitioning" || (active && status.round_slot !== Number(roundSlot.value));
   byId("round-delete").disabled = !saved || commandPending || backupPending;
   byId("round-save").disabled = commandPending || backupPending;
   byId("round-import").disabled = backupPending || commandPending;
@@ -241,12 +247,33 @@ function roundFeedback(message) {
   byId("round-feedback").hidden = !message;
 }
 
+function confirmPlaylistAction(action, slot, playlist) {
+  const label = `“${playlist.name}” (slot ${slot})`;
+  const effect = action === "delete" ? "This deletes the saved slot. Played songs remain in history."
+    : "This stops this round and returns to the first song. Played songs remain in Full history.";
+  if (!window.confirm(`${action === "delete" ? "Delete" : "Reset"} ${label}?\n\n${effect}`)) return null;
+  const input = window.prompt(`Type the playlist name exactly to confirm:\n${playlist.name}`);
+  if (input === null) return null;
+  if (input !== playlist.name) {
+    roundFeedback("The playlist name did not match. Nothing changed.");
+    return null;
+  }
+  return { confirm: input, playlist: playlist.playlist };
+}
+
 async function playlistAction(action) {
   if (commandPending) return;
-  if (backupPending && ["save", "delete"].includes(action)) return;
+  if (backupPending && ["save", "delete", "reset"].includes(action)) return;
   const slot = roundSlot.value;
   const path = `/api/playlists/${slot}`;
-  if (action === "delete" && !window.confirm("Remove this saved playlist? Played songs remain in history.")) return;
+  const saved = playlists[slot];
+  let confirmation;
+  const expectedRound = status?.round_number;
+  if (action === "delete" || action === "reset") {
+    if (!saved) return;
+    confirmation = confirmPlaylistAction(action, slot, saved);
+    if (!confirmation) return;
+  }
   commandError = "";
   commandPending = true;
   roundFeedback("");
@@ -266,15 +293,23 @@ async function playlistAction(action) {
       byId("round-editor").open = false;
       roundFeedback("Playlist saved. It is available on other connected devices.");
     } else if (action === "delete") {
-      await api(path, "DELETE");
+      await api(path, "DELETE", confirmation);
       delete playlists[slot];
       draftDirty = false;
       renderPlaylists();
+      roundFeedback("Saved playlist deleted.");
+    } else if (action === "reset") {
+      render(await api(`${path}/reset`, "POST", {
+        ...confirmation, expected_round: expectedRound, first_track: saved.first_track,
+      }));
+      roundFeedback("Playlist reset. Select Start from first song to begin when ready.");
     } else if (action === "open") {
       await api(`${path}/open`, "POST");
       roundFeedback("Playlist sent to Spotify on the Mac. Select a song there, then choose Use current song.");
     } else {
-      render(await api(`${path}/${action}`, "POST", currentConfig()));
+      const next = await api(`${path}/${action}`, "POST", currentConfig());
+      settingsDirty = false;
+      render(next);
       byId("round-editor").open = false;
       roundFeedback("Round started with a fresh song counter.");
     }
@@ -283,6 +318,50 @@ async function playlistAction(action) {
   } finally {
     commandPending = false;
     if (status) render(status);
+    void refresh();
+  }
+}
+
+function settingsFeedback(message) {
+  setText("settings-feedback", message);
+  byId("settings-feedback").hidden = !message;
+}
+
+async function applySettings(event) {
+  event.preventDefault();
+  if (commandPending || !settingsDirty) return;
+  try {
+    const config = currentConfig();
+    commandPending = true;
+    render(status);
+    const next = await api("/api/config", "PUT", config);
+    settingsDirty = false;
+    render(next);
+    settingsFeedback("Settings applied.");
+  } catch (error) {
+    settingsFeedback(error.message);
+  } finally {
+    commandPending = false;
+    if (status) render(status);
+    void refresh();
+  }
+}
+
+async function toggleViewerReveal() {
+  if (commandPending || !status?.song_number) return;
+  commandPending = true;
+  commandError = "";
+  render(status);
+  try {
+    const { viewer_revealed, round_number, song_number } = status;
+    render(await api("/api/viewer/reveal", "POST", {
+      reveal: !viewer_revealed, round_number, song_number,
+    }));
+  } catch (error) {
+    commandError = error.message;
+  } finally {
+    commandPending = false;
+    render(status);
     void refresh();
   }
 }
@@ -305,7 +384,7 @@ async function transferBackup(file) {
   renderPlaylistButtons();
   try {
     if (!file) {
-      downloadBackup(await api("/api/playlists/export"));
+      downloadBackup({ version: 1, playlists: await api("/api/playlists") });
       roundFeedback("Playlist backup downloaded.");
       return;
     }
@@ -404,7 +483,7 @@ async function refresh() {
       const currentRows = rows.filter((row) => row.round_number === status.round_number);
       byId("recent").replaceChildren(...currentRows.slice(0, 5).map((row) => historyRow(row, false)));
       byId("history").replaceChildren(...rows.map((row) => historyRow(row, true)));
-      byId("history-empty").hidden = rows.length > 0;
+      byId("history-empty").hidden = currentRows.length > 0;
       byId("full-history").hidden = rows.length === 0;
       historyKey = nextHistoryKey;
     }
@@ -431,6 +510,7 @@ for (const button of buttons) {
     buttons.forEach((control) => { control.disabled = true; });
     try {
       const next = await api(path, "POST", button.id === "start" ? currentConfig() : undefined);
+      if (button.id === "start") settingsDirty = false;
       if (next) render(next);
     } catch (error) {
       commandError = error.message;
@@ -450,6 +530,13 @@ for (const button of buttons) {
 for (const id of ["duration", "gap", "start-mode"]) {
   byId(id).addEventListener("change", showSettingsFields);
 }
+byId("settings-form").addEventListener("input", () => {
+  settingsDirty = true;
+  byId("settings-apply").disabled = false;
+  settingsFeedback("");
+});
+byId("settings-form").addEventListener("submit", applySettings);
+byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
 roundSlot.addEventListener("change", () => {
   draftDirty = false;
   roundFeedback("");
@@ -477,7 +564,8 @@ byId("audio-device").addEventListener("change", (event) => {
   byId("audio-apply").disabled = audioPending || event.target.value === selectedAudio;
 });
 for (const [id, action] of Object.entries({
-  "round-start": "start", "round-open": "open", "round-current": "use-current", "round-delete": "delete",
+  "round-start": "start", "round-open": "open", "round-current": "use-current",
+  "round-delete": "delete", "round-reset": "reset",
 })) {
   byId(id).addEventListener("click", () => void playlistAction(action));
 }
