@@ -430,3 +430,21 @@ def test_tv_title_and_live_total_are_available_without_revealing_song():
         visible = client.get("/api/viewer").json()
         assert visible["playlist_title"] == "Küchen-Bingo" and visible["song_total"] == 25
         assert visible["title"] is None and visible["full_song"]
+
+
+def test_session_estimate_includes_all_counted_playlists_on_host_and_tv():
+    _, client = setup()
+    plan = {"name": "Round", "playlist": "spotify:playlist:" + "A" * 22}
+    with client:
+        for slot, total in [(1, 3), (2, 1), (3, None)]:
+            client.put(
+                f"/api/playlists/{slot}", json=plan | {"song_total": total}, headers=CONTROL,
+            ).raise_for_status()
+        partial = {"seconds": 126, "song_count": 4, "counted_playlists": 2, "playlist_count": 3}
+        assert client.get("/api/status").json()["session_estimate"] == partial
+        assert client.get("/api/viewer").json()["session_estimate"] == partial
+        client.patch("/api/playlists/3/total", json={"song_total": 2}, headers=CONTROL).raise_for_status()
+        client.put("/api/config", json={"duration": 45, "gap": 5}, headers=CONTROL).raise_for_status()
+        complete = {"seconds": 285, "song_count": 6, "counted_playlists": 3, "playlist_count": 3}
+        assert client.get("/api/status").json()["session_estimate"] == complete
+        assert client.get("/api/viewer").json()["session_estimate"] == complete

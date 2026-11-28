@@ -15,6 +15,8 @@ Use **Apply settings** to change the duration or gap during a session. A duratio
 
 **Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
 
+**Estimated session** appears under the countdown in the dashboard and TV viewer. It adds the configured excerpt time for every counted song and the gaps between songs in each saved playlist. Playlists without song totals are marked as missing from the estimate. Extra pauses, full-song overrides, and breaks between rounds add time beyond the estimate.
+
 **Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
 
 Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.

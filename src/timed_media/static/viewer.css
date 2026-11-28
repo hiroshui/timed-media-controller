@@ -25,6 +25,12 @@ p { margin: .55rem 0; }
   background: #1b1e24;
 }
 #viewer-round, #viewer-time-label, #viewer-artist { color: #c4c6cf; font-size: clamp(1rem, 2.5vw, 1.9rem); }
+.session-estimate {
+  margin: .85rem 0 0;
+  color: #c4c6cf;
+  font-size: clamp(1rem, 2.3vw, 1.65rem);
+  font-weight: 650;
+}
 #viewer-time {
   margin: 1vh 0;
   font-size: clamp(4rem, 16vw, 11rem);

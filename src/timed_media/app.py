@@ -23,7 +23,7 @@ from .audio import AudioOutputs, MacAudio, MockAudio
 from .controller import Conflict, Controller, HistoryEntry, Round, Settings, Status, ViewerStatus
 from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
 from .ownership import player_ownership
-from .playlists import MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore
+from .playlists import MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore, SessionEstimate
 
 STATIC = Path(__file__).with_name("static")
 LAN_NETWORKS = tuple(ip_network(block) for block in (
@@ -75,6 +75,14 @@ class RoundPosition(BaseModel):
 
 class ViewerDisclosure(RoundPosition):
     reveal: bool = Field(strict=True)
+
+
+class HostDashboard(Status):
+    session_estimate: SessionEstimate
+
+
+class TVDashboard(ViewerStatus):
+    session_estimate: SessionEstimate
 
 def lan_ip(value: str) -> bool:
     try:
@@ -188,12 +196,18 @@ def create_app(
         return LoginSession(token=role_token)
 
     @app.get("/api/status")
-    async def status() -> Status:
-        return controller.status()
+    async def status() -> HostDashboard:
+        current = controller.status()
+        return HostDashboard(
+            **current.model_dump(), session_estimate=store.estimate(current.config.duration, current.config.gap),
+        )
 
     @app.get("/api/viewer")
-    async def viewer_status() -> ViewerStatus:
-        return controller.viewer_status()
+    async def viewer_status() -> TVDashboard:
+        config = controller.config
+        return TVDashboard(
+            **controller.viewer_status().model_dump(), session_estimate=store.estimate(config.duration, config.gap),
+        )
 
     @app.post("/api/viewer/reveal")
     async def viewer_reveal(disclosure: ViewerDisclosure) -> Status:

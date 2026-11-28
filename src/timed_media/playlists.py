@@ -73,6 +73,13 @@ class PlaylistSeed(Playlist):
     slot: PlaylistSlot
 
 
+class SessionEstimate(BaseModel):
+    seconds: int
+    song_count: int
+    counted_playlists: int
+    playlist_count: int
+
+
 class PlaylistStore:
     def __init__(self, path: Path | None = None):
         self.path = path
@@ -124,6 +131,13 @@ class PlaylistStore:
             return self.entries[slot]
         except KeyError as exc:
             raise Conflict("Save a playlist in this slot first.") from exc
+
+    def estimate(self, duration: int, gap: int) -> SessionEstimate:
+        counts = [playlist.song_total for playlist in self.entries.values() if playlist.song_total is not None]
+        return SessionEstimate(
+            seconds=sum(count * duration + (count - 1) * gap for count in counts),
+            song_count=sum(counts), counted_playlists=len(counts), playlist_count=len(self.entries),
+        )
 
     def update(self, slot: int, playlist: Playlist | None) -> None:
         next_entries = self.entries.copy()

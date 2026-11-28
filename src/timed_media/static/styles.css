@@ -81,6 +81,7 @@ p { margin: .45rem 0; }
   font-variant-numeric: tabular-nums;
 }
 #timer-label { margin: .45rem 0 .85rem; font-size: .85rem; }
+.session-estimate { margin: .8rem 0 0; color: var(--muted); font-size: .9rem; font-weight: 650; }
 progress {
   appearance: none;
   -webkit-appearance: none;

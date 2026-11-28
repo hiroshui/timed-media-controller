@@ -16,6 +16,7 @@ function renderViewer(status) {
   const seconds = Math.ceil(status.remaining);
   const remainder = seconds % 60;
   viewerElement("playlist").textContent = status.playlist_title || "Music Bingo";
+  renderSessionEstimate(viewerElement("session-estimate"), status.session_estimate);
   viewerElement("state").textContent = status.triple_bingo_confirmed ? "Triple bingo confirmed" : stateLabels[status.state];
   viewerElement("login").hidden = true;
   if (status.credits) {

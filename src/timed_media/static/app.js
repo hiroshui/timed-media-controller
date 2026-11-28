@@ -137,6 +137,7 @@ function showMetadata() {
 function render(value) {
   status = value;
   fetchedAt = performance.now();
+  if ("session_estimate" in value) renderSessionEstimate(byId("session-estimate"), value.session_estimate);
   const { state, player_available, song_number, config } = status;
   const active = ["playing", "paused", "gap", "transitioning"].includes(state);
   const labels = { idle: "Ready", gap: "Between songs", error: "Playback error", transitioning: "Changing song" };

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Timed Media Controller</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <script defer src="/static/estimate.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
@@ -37,6 +38,7 @@
           <p id="countdown" aria-labelledby="timer-label">0:30</p>
           <p id="timer-label">Song time remaining</p>
           <progress id="progress" value="0" max="1" aria-label="Elapsed time"></progress>
+          <p id="session-estimate" class="session-estimate" hidden></p>
         </div>
         <div class="metadata">
           <div>
