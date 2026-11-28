@@ -11,7 +11,7 @@
   <main>
     <header class="masthead">
       <h1>Timed Media Controller</h1>
-      <span id="connection" class="chip">Connecting…</span>
+      <span id="connection" class="chip" role="status">Connecting…</span>
     </header>
 
     <form id="login" class="panel" hidden>
@@ -27,16 +27,19 @@
       <section class="panel playback" aria-label="Playback">
         <div class="playback-header">
           <span id="song">No session</span>
-          <span id="state" class="chip">Ready</span>
+          <span id="state" class="chip" role="status">Ready</span>
         </div>
         <div class="timer">
-          <p id="countdown" aria-label="Time remaining">0:00</p>
+          <p id="countdown" aria-labelledby="timer-label">0:30</p>
           <p id="timer-label">Song time remaining</p>
           <progress id="progress" value="0" max="1" aria-label="Elapsed time"></progress>
         </div>
         <div class="metadata">
-          <h2 id="title">Select a Spotify playlist</h2>
-          <p id="artist"></p>
+          <div>
+            <h2 id="title">Select a Spotify playlist</h2>
+            <p id="artist"></p>
+          </div>
+          <button type="button" id="reveal" hidden>Reveal song</button>
         </div>
         <div class="control-actions">
           <button id="start" class="primary" data-action="/api/session/start">Start session</button>
@@ -52,7 +55,7 @@
         <button id="bingo" class="bingo" data-action="/api/bingo">BINGO<span>Pause for verification</span></button>
       </section>
 
-      <aside>
+      <aside class="sidebar">
         <section class="panel settings">
           <h2>Session settings</h2>
           <fieldset id="settings">
@@ -90,18 +93,19 @@
           </fieldset>
           <div class="privacy">
             <label><input id="privacy" type="checkbox"> Audience mode</label>
-            <button type="button" id="reveal" hidden>Reveal song</button>
           </div>
         </section>
-        <section id="history-panel" class="panel">
-          <h2>Recently played</h2>
+        <section id="history-panel" class="panel history-panel">
+          <div class="history-heading">
+            <h2>Recently played</h2>
+            <button id="clear" class="quiet" data-action="/api/history/clear">Clear history</button>
+          </div>
           <p id="history-empty">Played songs will appear here.</p>
           <ol id="recent" class="tracks"></ol>
           <details id="full-history" hidden>
             <summary>Full history</summary>
             <ol id="history" class="tracks"></ol>
           </details>
-          <button id="clear" data-action="/api/history/clear">Clear history</button>
         </section>
       </aside>
     </div>
