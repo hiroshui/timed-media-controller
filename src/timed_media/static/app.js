@@ -154,6 +154,7 @@ function render(value) {
   byId("start").hidden = active;
   byId("pause").hidden = !["playing", "gap"].includes(state);
   byId("resume").hidden = state !== "paused";
+  setText("resume", status.paused_from === "gap" ? "Resume gap" : "Resume song");
   byId("start").disabled = commandPending;
   byId("stop").disabled = commandPending || (!active && state !== "error");
   for (const id of ["previous", "restart", "next", "bingo", "pause", "resume"]) {

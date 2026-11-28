@@ -57,6 +57,8 @@ Run `./start.sh --lan` on the Mac and keep that terminal open. Join the same Wi-
 
 Use LAN mode only on a trusted local network. It uses plain HTTP, so people who can observe that network can read the PIN and session data. Keep the Host PIN private and use loopback mode for public or guest Wi-Fi. Keep the server off the public internet, including router port forwarding, tunnels, and public proxies. Audience mode is a visual setting. Anyone who signs in with the Host PIN can see the track and control the session.
 
+If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Local network** or **Nearby devices** access in the phone's app permissions, then open the printed `http://` address directly. On iPhone, check **Settings → Privacy & Security → Local Network** if the browser is listed. [Android local network permissions](https://developer.android.com/privacy-and-security/local-network-permission), [Apple local network permissions](https://support.apple.com/en-us/102229)
+
 ### TV viewer
 
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)

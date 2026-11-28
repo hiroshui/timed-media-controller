@@ -240,3 +240,69 @@ def test_shortened_paused_excerpt_and_updated_paused_gap_do_not_resume_the_old_s
         assert (await step(2)).gap_remaining == 1
         assert (await step(1)).track.id == "2"
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("action", ["pause", "bingo"])
+def test_stale_spotify_position_does_not_turn_pause_into_gap(monkeypatch, action):
+    from dataclasses import replace
+
+    async def check():
+        c, media, clock, step, settings = scenario()
+        await c.command("start", settings)
+        await step(6)
+        original_status = media.get_status
+        original_pause = media.pause
+
+        async def delayed_pause():
+            clock.now += 4.1
+            await original_pause()
+
+        async def reported_status():
+            current = await original_status()
+            return replace(current, position=3) if current.state == "paused" else current
+
+        monkeypatch.setattr(media, "pause", delayed_pause)
+        monkeypatch.setattr(media, "get_status", reported_status)
+        paused = await c.command(action)
+        assert paused.paused_from == State.PLAYING and paused.playback_remaining == 4
+        assert c.history[0].outcome == "playing"
+        resumed = await c.command("resume")
+        assert (resumed.state, resumed.track.id, resumed.playback_remaining) == (State.PLAYING, "1", 4)
+        monkeypatch.setattr(media, "pause", original_pause)
+        assert (await step(4)).state == State.GAP
+        assert (await step(3)).track.id == "2"
+    asyncio.run(check())
+
+
+def test_delayed_seek_position_is_confirmed_before_start(monkeypatch):
+    from dataclasses import replace
+
+    async def check():
+        c, media, _, _, settings = scenario()
+        probe = media.get_status
+        stale = True
+
+        async def reported_status():
+            nonlocal stale
+            status = await probe()
+            if stale and status.state == "playing":
+                stale = False
+                return replace(status, position=5)
+            return status
+
+        monkeypatch.setattr(media, "get_status", reported_status)
+        started = await c.command("start", settings)
+        assert started.state == State.PLAYING and started.position == 0
+    asyncio.run(check())
+
+
+def test_consecutive_identical_track_at_natural_end_still_advances():
+    async def check():
+        c, media, _, step, settings = scenario(first=5)
+        media.tracks[1] = Track("1", "Same song again", "Artist", 5)
+        await c.command("start", settings)
+        await step(4.9)
+        assert (await step(0.2)).state == State.GAP
+        advanced = await step(3)
+        assert (advanced.track.title, advanced.song_number) == ("Same song again", 2)
+    asyncio.run(check())

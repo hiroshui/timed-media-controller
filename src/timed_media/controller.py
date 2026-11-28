@@ -111,7 +111,6 @@ class Controller:
         self._phase_start = 0.0
         self._paused_from = State.PLAYING
         self._prepared_track = False
-        self._boundary_position = 0.0
         self._needs_pause = False
         self._next_probe = 0.0
         self._closed = False
@@ -226,10 +225,16 @@ class Controller:
             await self.media.seek(position)
         await self.media.play()
         playing = await self._wait_for_playback(True)
-        if self._track(playing).id != track.id:
-            raise MediaError("The selected track changed while starting playback. Start again.")
-        if position is not None and abs(playing.position - position) > 2:
-            raise MediaError("The media player did not confirm the seek. Check the playback device.")
+        deadline = time.monotonic() + 1
+        while True:
+            if self._track(playing).id != track.id:
+                raise MediaError("The selected track changed while starting playback. Start again.")
+            if playing.state == "playing" and (position is None or abs(playing.position - position) <= 2):
+                break
+            if time.monotonic() >= deadline:
+                raise MediaError("The media player did not confirm the seek. Check the playback device.")
+            await asyncio.sleep(0.08)
+            playing = await self._probe()
         if new_round is not None:
             self._new_round(new_round)
         self._song_number += 1
@@ -257,10 +262,16 @@ class Controller:
         return self.config.offset if self.config.start_mode == "offset" else 0
 
     @staticmethod
-    def _changed(before: PlayerStatus, after: PlayerStatus) -> bool:
-        return after.track is not None and (
-            before.track is None or before.track.id != after.track.id
-            or before.position - after.position > 0.5
+    def _replaced(before: PlayerStatus, after: PlayerStatus, elapsed: float = 0) -> bool:
+        if after.track is None:
+            return False
+        if before.track is None or before.track.id != after.track.id:
+            return True
+        # A duplicate can retain the same ID at a natural track boundary.
+        return (
+            before.position + elapsed >= before.track.duration - 0.35
+            and after.position <= 2
+            and before.position - after.position > 0.5
         )
 
     async def _move(self, direction: str, before: PlayerStatus) -> PlayerStatus:
@@ -292,15 +303,16 @@ class Controller:
             after = await self._probe()
             if after.state == "playing":
                 after = await self._pause_player()
-            if after.state != "playing" and self._changed(before, after):
+            if after.state != "playing" and after.track is not None and (
+                self._replaced(before, after) or before.position - after.position > 0.5
+            ):
                 return after
             if time.monotonic() >= deadline:
                 raise MediaError("Could not confirm a track change. Check the playlist in the player.")
             await asyncio.sleep(0.12)
 
-    def _enter_gap(self, prepared: bool, position: float) -> None:
+    def _enter_gap(self, prepared: bool) -> None:
         self._prepared_track = prepared
-        self._boundary_position = position
         self._play_remaining = 0
         self._gap_remaining = self.config.gap
         self._phase_start = self.clock()
@@ -316,14 +328,15 @@ class Controller:
     async def _update_playing(self, before: PlayerStatus, status: PlayerStatus) -> None:
         track = self._track(before)
         now = self.clock()
-        changed = self._changed(before, status)
-        near_end = now - self._phase_start >= max(0, track.duration - before.position - 0.35)
+        elapsed = now - self._phase_start
+        changed = self._replaced(before, status, elapsed)
+        near_end = elapsed >= max(0, track.duration - before.position - 0.35)
         if changed:
             if status.state == "playing":
                 status = await self._pause_player()
             self._spend_play_time(now, track.duration - before.position)
             self._finish("completed" if near_end else "changed")
-            self._enter_gap(True, status.position)
+            self._enter_gap(True)
         elif status.state == "stopped" and near_end:
             self._spend_play_time(now, track.duration - before.position)
             self._finish("completed")
@@ -337,19 +350,18 @@ class Controller:
             self._spend_play_time(now)
             if self._play_remaining <= 0:
                 paused = await self._pause_player()
-                self._spend_play_time(self.clock())
-                crossed_end = self._changed(status, paused)
+                paused_at = self.clock()
+                self._spend_play_time(paused_at)
+                crossed_end = self._replaced(status, paused, paused_at - now)
                 if paused.track is None:
                     raise MediaError("Playback ended in the media player.")
                 self._finish("completed")
-                self._enter_gap(crossed_end, paused.position)
+                self._enter_gap(crossed_end)
 
     async def _update_gap(self, status: PlayerStatus, before: PlayerStatus | None) -> PlayerStatus:
         if status.state == "playing":
             status = await self._pause_player()
-        if before and self._changed(before, status):
-            self._prepared_track = True
-        elif status.track and status.position < self._boundary_position - 0.5:
+        if before and self._replaced(before, status):
             self._prepared_track = True
         return status
 
@@ -399,8 +411,9 @@ class Controller:
         self, before: PlayerStatus | None, status: PlayerStatus,
     ) -> PlayerStatus:
         status = await self._update_gap(status, before)
-        if self.entry and status.track and status.track.id != self.entry.track.id:
+        if self.entry and status.track and (self._prepared_track or status.track.id != self.entry.track.id):
             self._finish("changed")
+            self._prepared_track = True
             self._play_remaining = 0
             self._gap_remaining = 0
             self._paused_from = State.GAP
@@ -542,15 +555,17 @@ class Controller:
             raise Conflict("Start a session before pausing.")
         phase = self.state
         before = self.player
+        requested_at = self.clock()
         status = await self._pause_player()
         if phase == State.PLAYING:
-            self._spend_play_time(self.clock())
-            if before and self._changed(before, status):
+            changed = before and self._replaced(before, status, self.clock() - self._phase_start)
+            self._spend_play_time(requested_at)
+            if changed:
                 self._finish("changed")
-                self._enter_gap(True, status.position)
+                self._enter_gap(True)
                 phase = State.GAP
         else:
-            self._gap_remaining -= max(0, self.clock() - self._phase_start)
+            self._gap_remaining -= max(0, requested_at - self._phase_start)
             await self._update_gap(status, before)
         self._freeze(reason, phase)
 
@@ -564,7 +579,7 @@ class Controller:
             self.state = State.GAP
         elif self._play_remaining <= 0:
             self._finish("completed")
-            self._enter_gap(self._prepared_track, status.position)
+            self._enter_gap(self._prepared_track)
         else:
             await self.media.play()
             playing = await self._wait_for_playback(True)
@@ -597,7 +612,7 @@ class Controller:
             self._spend_play_time(self.clock())
         self._finish("restarted" if action == "restart" else "skipped")
         self.state = State.TRANSITIONING
-        prepared = self._prepared_track or (before is not None and self._changed(before, status))
+        prepared = self._prepared_track or (before is not None and self._replaced(before, status))
         if action == "previous" or (action == "next" and not prepared):
             status = await self._move(action, status)
         await self._begin(status, 0 if action == "restart" else self._offset())
