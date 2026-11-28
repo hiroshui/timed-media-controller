@@ -279,13 +279,18 @@ class Controller:
         self.player = await self.media.get_status()
         return self.player
 
-    async def _wait_for_playback(self, playing: bool) -> PlayerStatus:
+    async def _wait_for_playback(self, playing: bool, *, retry_start: bool = False) -> PlayerStatus:
         deadline = time.monotonic() + 1.5
         while True:
             status = await self._probe()
             if (status.state == "playing") == playing:
                 return status
             if time.monotonic() >= deadline:
+                if playing and retry_start:
+                    await self.media.play()
+                    deadline = time.monotonic() + 1.5
+                    retry_start = False
+                    continue
                 verb = "start" if playing else "pause"
                 raise MediaError(f"The media player did not confirm that it could {verb}.")
             await asyncio.sleep(0.08)
@@ -320,20 +325,26 @@ class Controller:
     async def _begin(
         self, status: PlayerStatus, position: float | None,
         new_round: Round | None = None,
-        *, replay: HistoryEntry | None = None,
+        *, replay: HistoryEntry | None = None, fresh_playlist_start: bool = False,
     ) -> None:
         track = self._track(status)
         full_song = replay is not None and self._full_song
         self._needs_pause = True
         if position is not None:
             position = min(position, max(0, track.duration - 1))
-            if status.state == "playing":
-                paused = await self._pause_player()
-                if self._track(paused).id != track.id:
-                    raise MediaError("The selected track changed while preparing playback. Start again.")
-            await self.media.seek(position)
-        await self.media.play()
-        playing = await self._wait_for_playback(True)
+        if fresh_playlist_start and status.state == "playing" and (
+            position is None or abs(status.position - position) <= 0.75
+        ):
+            playing = status
+        else:
+            if position is not None:
+                if status.state == "playing":
+                    paused = await self._pause_player()
+                    if self._track(paused).id != track.id:
+                        raise MediaError("The selected track changed while preparing playback. Start again.")
+                await self.media.seek(position)
+            await self.media.play()
+            playing = await self._wait_for_playback(True, retry_start=fresh_playlist_start)
         await self._confirm_position(playing, track.id, position)
         if new_round is not None:
             self._new_round(new_round)
@@ -626,7 +637,7 @@ class Controller:
                 status = await self._play_playlist(round_info.playlist)
                 if config is not None:
                     self.config = config
-                await self._begin(status, self._offset(), round_info)
+                await self._begin(status, self._offset(), round_info, fresh_playlist_start=True)
                 self.last_error = None
                 return self.status()
             except MediaError as exc:
@@ -651,7 +662,7 @@ class Controller:
                 if status.track and status.track.id != previous_id:
                     if status.state != "playing":
                         await self.media.play()
-                        status = await self._wait_for_playback(True)
+                        status = await self._wait_for_playback(True, retry_start=True)
                     if status.track and status.track.id != previous_id:
                         await self.media.enable_shuffle()
                         return status

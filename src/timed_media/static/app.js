@@ -329,6 +329,7 @@ async function playlistAction(action) {
   commandError = "";
   commandPending = true;
   roundFeedback("");
+  if (action === "start") setText("state", "Starting playlist in Spotify…");
   renderPlaylistButtons();
   renderSettings();
   buttons.forEach((button) => { button.disabled = true; });

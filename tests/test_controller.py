@@ -428,3 +428,21 @@ def test_shuffled_playlist_rejects_unchanged_spotify_song(monkeypatch):
         assert not controller.history
 
     asyncio.run(check())
+
+
+def test_fresh_shuffled_song_at_beginning_does_not_receive_an_extra_play(monkeypatch):
+    from timed_media.controller import Round
+
+    async def check():
+        controller, media, _, _, settings = scenario()
+
+        async def redundant_play():
+            pytest.fail("A newly shuffled track is already playing at the requested position.")
+
+        monkeypatch.setattr(media, "play", redundant_play)
+        plan = Round(1, "spotify:playlist:" + "A" * 22, "Test", "One line")
+        result = await controller.start_playlist(plan, settings)
+        assert result.state == State.PLAYING
+        assert result.song_number == 1 and result.position == 0
+
+    asyncio.run(check())
