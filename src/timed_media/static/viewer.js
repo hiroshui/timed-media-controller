@@ -15,6 +15,7 @@ function renderViewer(status) {
   };
   const seconds = Math.ceil(status.remaining);
   const remainder = seconds % 60;
+  viewerElement("playlist").textContent = status.playlist_title || "Music Bingo";
   viewerElement("state").textContent = status.triple_bingo_confirmed ? "Triple bingo confirmed" : stateLabels[status.state];
   viewerElement("login").hidden = true;
   if (status.credits) {
@@ -23,7 +24,8 @@ function renderViewer(status) {
   }
   clearCredits();
   viewerElement("time").textContent = `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder}`;
-  viewerElement("time-label").textContent = status.in_gap ? "Next song in" : "Song time remaining";
+  viewerElement("time-label").textContent = status.in_gap ? "Next song in"
+    : status.full_song ? "Full song remaining" : "Song time remaining";
   let round = "Waiting for the host";
   if (status.song_number) {
     round = `Round ${status.round_number} · Song ${status.song_number}`;
@@ -100,6 +102,7 @@ function refreshViewer() {
     }
     viewerElement("display").hidden = true;
     clearCredits();
+    viewerElement("playlist").textContent = "Music Bingo";
     if (request.status === 401) {
       needsPin = true;
       viewerElement("login").hidden = false;

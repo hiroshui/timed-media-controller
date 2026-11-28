@@ -9,7 +9,7 @@
 body { margin: 0; }
 main { max-width: 1180px; padding: 5vh 5vw; margin: auto; text-align: center; }
 header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
-h1 { margin: 0; font-size: clamp(1.35rem, 4vw, 3rem); }
+h1 { min-width: 0; margin: 0; font-size: clamp(1.35rem, 4vw, 3rem); overflow-wrap: anywhere; }
 p { margin: .55rem 0; }
 #viewer-state {
   border: 1px solid #4c505e;

@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 import time
@@ -66,6 +66,7 @@ class Status(BaseModel):
     track: Track | None
     position: float
     playback_remaining: float
+    full_song: bool
     gap_remaining: float
     song_number: int
     song_total: int | None
@@ -100,8 +101,10 @@ class ViewerStatus(BaseModel):
     song_number: int
     song_total: int | None
     winning_pattern: str | None
+    playlist_title: str | None
     remaining: float
     in_gap: bool
+    full_song: bool
     title: str | None = None
     artist: str | None = None
     triple_bingo_confirmed: bool = False
@@ -127,6 +130,7 @@ class Controller:
         self._credits_songs: list[CreditSong] = []
         self._lock = asyncio.Lock()
         self._play_remaining = 0.0
+        self._full_song = False
         self._played_this_excerpt = 0.0
         self._resume_position: float | None = None
         self._gap_remaining = 0.0
@@ -147,6 +151,7 @@ class Controller:
             track=self.player.track if self.player else None,
             position=self.player.position if self.player else 0,
             playback_remaining=max(0, self._play_remaining - (elapsed if self.state == State.PLAYING else 0)),
+            full_song=self._full_song,
             gap_remaining=max(0, self._gap_remaining - (elapsed if self.state == State.GAP else 0)),
             song_number=self._song_number,
             song_total=self._round.song_total if self._round else None,
@@ -176,9 +181,10 @@ class Controller:
         return ViewerStatus(
             state=status.state, round_number=status.round_number, song_number=status.song_number,
             song_total=status.song_total,
-            winning_pattern=status.winning_pattern,
+            winning_pattern=status.winning_pattern, playlist_title=status.round_name,
             remaining=status.gap_remaining if in_gap else status.playback_remaining,
-            in_gap=in_gap, title=track.title if track else None, artist=track.artist if track else None,
+            in_gap=in_gap, full_song=status.full_song,
+            title=track.title if track else None, artist=track.artist if track else None,
             triple_bingo_confirmed=confirmed, credits=credits,
         )
 
@@ -263,6 +269,7 @@ class Controller:
         self.last_error = str(exc)
         self.pause_reason = None
         self._play_remaining = self._gap_remaining = 0
+        self._full_song = False
         self.player = None
         if self._needs_pause:
             try:
@@ -277,6 +284,7 @@ class Controller:
         *, replay: HistoryEntry | None = None,
     ) -> None:
         track = self._track(status)
+        full_song = replay is not None and self._full_song
         self._needs_pause = True
         if position is not None:
             position = min(position, max(0, track.duration - 1))
@@ -304,7 +312,10 @@ class Controller:
             replay.outcome = "playing"
         self._played_this_excerpt = 0.0
         self._resume_position = None
-        self._play_remaining = self.config.duration
+        self._full_song = full_song
+        self._play_remaining = (
+            max(0, track.duration - self.player.position) if full_song and self.player else self.config.duration
+        )
         self._gap_remaining = 0
         self._prepared_track = False
         self._phase_start = self.clock()
@@ -392,6 +403,7 @@ class Controller:
     def _enter_gap(self, prepared: bool) -> None:
         self._prepared_track = prepared
         self._play_remaining = 0
+        self._full_song = False
         self._gap_remaining = self.config.gap
         self._phase_start = self.clock()
         self.state = State.GAP
@@ -426,7 +438,9 @@ class Controller:
             self._freeze("spotify", State.PLAYING, max(before.position, status.position))
         else:
             self._spend_play_time(now)
-            if self._play_remaining <= 0:
+            if self._full_song:
+                self._play_remaining = max(0, track.duration - status.position)
+            elif self._play_remaining <= 0:
                 paused = await self._pause_player()
                 paused_at = self.clock()
                 self._spend_play_time(paused_at)
@@ -475,7 +489,7 @@ class Controller:
             await self.tick()
             status = self.status()
             delay = interval
-            if status.state in {State.PLAYING, State.GAP}:
+            if status.state in {State.PLAYING, State.GAP} and not status.full_song:
                 remaining = status.playback_remaining if status.state == State.PLAYING else status.gap_remaining
                 delay = min(interval, max(0.01, remaining))
             await asyncio.sleep(delay)
@@ -487,6 +501,8 @@ class Controller:
         self._resume_position = None
         if phase == State.PLAYING and position is not None and self.player and self.player.track:
             self._resume_position = min(position, max(0, self.player.track.duration - 0.1))
+            if self._full_song:
+                self._play_remaining = self.player.track.duration - self._resume_position
         self.pause_reason = reason
         self.state = State.PAUSED
 
@@ -499,6 +515,7 @@ class Controller:
             self._prepared_track = True
             self._play_remaining = 0
             self._gap_remaining = 0
+            self._full_song = False
             self._paused_from = State.GAP
         return status
 
@@ -507,7 +524,7 @@ class Controller:
             if self._closed:
                 raise Conflict("The controller is shutting down.")
             phase = self._paused_from if self.state == State.PAUSED else self.state
-            if phase == State.PLAYING and self.entry:
+            if phase == State.PLAYING and self.entry and not self._full_song:
                 self._play_remaining = config.duration - self._played_this_excerpt
             elif phase == State.GAP:
                 self._gap_remaining += config.gap - self.config.gap
@@ -524,6 +541,11 @@ class Controller:
             self._round = None
             self._viewer_revealed = False
             self._clear_viewer_credits()
+
+    async def update_song_total(self, slot: int, playlist: str, total: int | None) -> None:
+        async with self._lock:
+            if self._round and (self._round.slot, self._round.playlist) == (slot, playlist):
+                self._round = replace(self._round, song_total=total)
 
     async def show_playlist(self, playlist: str) -> None:
         async with self._lock:
@@ -680,7 +702,7 @@ class Controller:
         track = self._track(status)
         if self._paused_from == State.GAP:
             self.state = State.GAP
-        elif self._play_remaining <= 0:
+        elif self._play_remaining <= 0 and not self._full_song:
             self._finish("completed")
             self._enter_gap(self._prepared_track)
         else:
@@ -697,6 +719,8 @@ class Controller:
                 if not target - 0.75 <= playing.position <= target + 2:
                     await self.media.seek(target)
             await self._confirm_position(playing, track.id, target, tolerance=0.75)
+            if self._full_song and self.player:
+                self._play_remaining = max(0, track.duration - self.player.position)
             self.state = State.PLAYING
         self._phase_start = self.clock()
         self._resume_position = None
@@ -712,7 +736,18 @@ class Controller:
         self.state = State.STOPPED
         self._resume_position = None
         self._gap_remaining = self._play_remaining = 0
+        self._full_song = False
         self.pause_reason = self.last_error = None
+
+    def _play_full_song(self) -> None:
+        phase = self._paused_from if self.state == State.PAUSED else self.state
+        if phase != State.PLAYING or not self.entry or not self.player or not self.player.track:
+            raise Conflict("Play or pause a song before extending it.")
+        if self.player.track.id != self.entry.track.id:
+            raise Conflict("The player has moved to a different song.")
+        position = self._resume_position if self._resume_position is not None else self.player.position
+        self._play_remaining = max(0, self.player.track.duration - position)
+        self._full_song = True
 
     async def _manual(self, action: str) -> None:
         if self.state not in {State.PLAYING, State.GAP, State.PAUSED}:
@@ -756,6 +791,8 @@ class Controller:
                         await self._pause("bingo")
                     case "resume":
                         await self._resume()
+                    case "full-song":
+                        self._play_full_song()
                     case "stop":
                         await self._stop()
                     case "next" | "previous" | "restart":

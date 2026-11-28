@@ -13,6 +13,8 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 
 Use **Apply settings** to change the duration or gap during a session. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
+**Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
+
 **Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
 
 Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.
@@ -20,7 +22,7 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 ## Plan, reset, or switch playlists
 
 1. Under **Playlist rounds**, pick an empty slot and open **Edit selected playlist**. Enter the round's name, paste the playlist's **Share → Copy link** URL, and choose the winning pattern.
-2. For one-click starts and resets, open the playlist in Spotify and copy the intended first song's link **from inside the playlist**. Save both links to the slot. The saved song plays first, then Spotify shuffles. Spotify repeat is turned off when using a saved cue. You can also enter **Total songs** for the `Song 3 of 25` display. AppleScript supplies the current track only, so this total does not determine when playback ends.
+2. For one-click starts and resets, open the playlist in Spotify and copy the intended first song's link **from inside the playlist**. Save both links to the slot. The saved song plays first, then Spotify shuffles. Spotify repeat is turned off when using a saved cue. Under the playlist selector, enter **Total songs** and choose **Save total** to show `Song 3 of 25`. This also updates a round already using that slot. AppleScript supplies the current track only, so this total does not determine when playback ends.
 3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. During a running or paused round, pick a different saved slot with a first-song link and choose **Switch and start**. Confirm the switch to end the previous round and start the selected one. Previous rounds stay in **Full history**.
 4. If a slot has only a playlist link, choose **Open on Mac**, then select the intended song in the Spotify desktop app. Use **Use current song** to start the named round. This also works as a fallback if Spotify rejects a cue. The original **Start session** button uses the current player context without opening a named round.
 
@@ -64,6 +66,8 @@ If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Loc
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
 For a **Three lines** round, press **BINGO**, check the winning card, then choose **Confirm triple bingo**. This ends playback and rolls the round's played songs once in chronological order on the TV, at three seconds per title. A TV page reload joins the credits in progress.
+
+The TV heading shows the saved playlist name. If the TV starts its screensaver, look for **Display & Sounds → Screensaver → Start Time → Never** or disable **Ambient Experience** if that is what appears. Check the TV's sleep timer if the panel goes black. A page served over the local HTTP address cannot request the browser's Screen Wake Lock. [Grundig Fire TV manual](https://manuals.grundig.com/fileadmin/Export/Manuals/TRD/01_TRD000_de.pdf), [Amazon Ambient Experience](https://digprjsurvey.amazon.com/csad/help/node/G2XGAC3JW2FRVLRF), [Screen Wake Lock secure-context requirements](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
 
 ### Pick a speaker
 

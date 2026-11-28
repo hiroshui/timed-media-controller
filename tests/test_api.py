@@ -413,3 +413,20 @@ def test_triple_bingo_credits_stop_round_and_expire_without_repeating():
         assert finished["credits"] is None and finished["triple_bingo_confirmed"]
         client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
         assert not client.get("/api/viewer").json()["triple_bingo_confirmed"]
+
+
+def test_tv_title_and_live_total_are_available_without_revealing_song():
+    _, client = setup()
+    plan = {"name": "Küchen-Bingo", "playlist": "spotify:playlist:" + "A" * 22,
+            "first_track": "spotify:track:" + "B" * 22}
+    with client:
+        client.put("/api/playlists/1", json=plan, headers=CONTROL).raise_for_status()
+        client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
+        assert client.get("/api/viewer").json()["song_total"] is None
+        saved = client.patch("/api/playlists/1/total", json={"song_total": 25}, headers=CONTROL)
+        assert saved.raise_for_status().json()["song_total"] == 25
+        playback = client.post("/api/playback/full-song", headers=CONTROL).raise_for_status().json()
+        assert playback["full_song"] and playback["song_number"] == 1
+        visible = client.get("/api/viewer").json()
+        assert visible["playlist_title"] == "Küchen-Bingo" and visible["song_total"] == 25
+        assert visible["title"] is None and visible["full_song"]

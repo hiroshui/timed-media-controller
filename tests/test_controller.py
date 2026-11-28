@@ -356,3 +356,42 @@ def test_restart_reuses_history_but_rebases_live_duration_on_new_excerpt():
         assert c.history[0].played_seconds == 6
 
     asyncio.run(check())
+
+
+def test_full_song_keeps_playing_through_excerpt_deadline_then_uses_normal_gap():
+    async def check():
+        c, media, _, step, settings = scenario(duration=3, gap=2, first=12)
+        await c.command("start", settings)
+        await step(2)
+        extended = await c.command("full-song")
+        assert extended.full_song and extended.playback_remaining == 10
+        assert extended.position == 2 and extended.song_number == 1
+        assert (await step(3)).state == State.PLAYING
+        paused = await c.command("bingo")
+        assert paused.full_song and paused.playback_remaining == 7
+        updated = await c.settings(Settings(duration=4, gap=2))
+        assert updated.state == State.PAUSED and updated.playback_remaining == 7
+        await step(100)
+        resumed = await c.command("resume")
+        assert resumed.position == 5 and resumed.song_number == 1
+        gap = await step(7)
+        assert gap.state == State.GAP and not gap.full_song
+        assert (await media.get_status()).state == "paused"
+        following = await step(2)
+        assert following.track.id == "2" and following.song_number == 2
+        assert following.playback_remaining == 4 and not following.full_song
+
+    asyncio.run(check())
+
+
+def test_full_song_mode_survives_restart_of_same_song():
+    async def check():
+        c, _, _, step, settings = scenario(duration=3, gap=2, first=12)
+        await c.command("start", settings)
+        await step(2)
+        await c.command("full-song")
+        restarted = await c.command("restart")
+        assert restarted.full_song and restarted.song_number == 1
+        assert restarted.position == 0 and restarted.playback_remaining == 12
+
+    asyncio.run(check())

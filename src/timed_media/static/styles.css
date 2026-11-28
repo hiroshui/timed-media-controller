@@ -149,6 +149,8 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; accent-colo
 .field-label { display: block; margin: .65rem 0 .3rem; color: var(--muted); font-size: .86rem; }
 .field-help { color: var(--muted); font-size: .82rem; line-height: 1.45; }
 .round-panel select, .round-panel input:not([type="checkbox"]) { width: 100%; }
+.round-panel #round-total { width: min(100%, 10rem); flex: 1; }
+#round-total-field .form-row { justify-content: start; }
 #audio-device { width: 100%; }
 .round-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
 .viewer-controls { justify-content: space-between; align-items: center; }

@@ -56,6 +56,7 @@
           <button id="restart" data-action="/api/playback/restart">Restart song</button>
           <button id="next" data-action="/api/playback/next">Next</button>
         </div>
+        <button id="full-song" type="button" class="quiet" data-action="/api/playback/full-song" hidden>Play full song</button>
         <button id="bingo" class="bingo" data-action="/api/bingo">BINGO<span>Pause for verification</span></button>
         <button id="bingo-confirm-triple" type="button" class="bingo" hidden>Confirm triple bingo</button>
         <div class="round-actions viewer-controls">
@@ -125,6 +126,14 @@
           <h2 id="round-heading">Playlist rounds</h2>
           <label class="field-label" for="round-slot">Saved playlist</label>
           <select id="round-slot"></select>
+          <div id="round-total-field" hidden>
+            <label class="field-label" for="round-total">Total songs (optional)</label>
+            <div class="form-row">
+              <input id="round-total" type="number" inputmode="numeric" min="1" max="10000" step="1"
+                     form="round-form" placeholder="e.g. 25">
+              <button id="round-total-save" type="button" disabled>Save total</button>
+            </div>
+          </div>
           <div class="round-actions">
             <button id="round-start" type="button" class="primary" disabled>Start from first song</button>
             <button id="round-open" type="button" disabled>Open on Mac</button>
@@ -149,10 +158,6 @@
                 <option>One line</option><option>Two lines</option><option>Three lines</option><option>Four corners</option>
                 <option>Full card</option><option>Host's choice</option>
               </select>
-              <div id="round-total-field" hidden>
-                <label class="field-label" for="round-total">Total songs (optional)</label>
-                <input id="round-total" type="number" inputmode="numeric" min="1" max="10000" step="1">
-              </div>
               <p class="field-help">The first song starts the round. Spotify shuffles the remaining songs.</p>
               <div class="round-actions">
                 <button id="round-save" type="submit">Save playlist</button>

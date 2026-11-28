@@ -21,6 +21,7 @@ let revealKey = "";
 let playlists = {};
 let playlistsFetched = -Infinity;
 let draftDirty = false;
+let totalDirty = false;
 let backupPending = false;
 const roundSlot = byId("round-slot");
 const backupInput = byId("round-import-file");
@@ -109,10 +110,11 @@ function drawClock() {
   const validDuration = Number.isInteger(pendingDuration) && pendingDuration >= 1 && pendingDuration <= 3600;
   const remaining = ready ? (validDuration ? pendingDuration : status.config.duration)
     : Math.max(0, (gap ? status.gap_remaining : status.playback_remaining) - elapsed);
-  const max = gap ? status.config.gap : status.config.duration;
+  const max = gap ? status.config.gap : status.full_song ? status.track?.duration : status.config.duration;
   const seconds = Math.ceil(remaining);
   setText("countdown", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
-  setText("timer-label", ready ? "Song duration" : gap ? "Next song in" : "Song time remaining");
+  setText("timer-label", ready ? "Song duration" : gap ? "Next song in"
+    : status.full_song ? "Full song remaining" : "Song time remaining");
   byId("progress").max = max || 1;
   byId("progress").value = running || status.state === "paused" ? max - remaining : 0;
 }
@@ -161,6 +163,11 @@ function render(value) {
   for (const id of ["previous", "restart", "next", "bingo", "pause", "resume"]) {
     byId(id).disabled = !active || commandPending || state === "transitioning";
   }
+  const fullSong = byId("full-song");
+  fullSong.hidden = !("full_song" in status);
+  fullSong.disabled = commandPending || status.full_song
+    || !(state === "playing" || (state === "paused" && status.paused_from === "playing"));
+  setText("full-song", status.full_song ? "Full song enabled" : "Play full song");
   byId("clear").disabled = active || commandPending || status.history_count === 0;
   byId("viewer-reveal").disabled = !song_number || commandPending || state === "transitioning"
     || status.triple_bingo_confirmed;
@@ -219,6 +226,7 @@ function renderPlaylistButtons() {
   const canSwitch = status && "song_total" in status && status.state !== "transitioning"
     && status.round_slot !== Number(roundSlot.value);
   byId("round-total-field").hidden = !status || !("song_total" in status);
+  byId("round-total-save").disabled = !saved || !totalDirty || commandPending || backupPending;
   byId("round-start").disabled = !saved?.first_track || (active && !canSwitch) || commandPending;
   setText("round-start", active && canSwitch ? "Switch and start" : "Start from first song");
   byId("round-open").disabled = !saved || active || commandPending;
@@ -255,8 +263,8 @@ function renderPlaylists() {
     byId("round-playlist").value = saved?.playlist || "";
     byId("round-first").value = saved?.first_track || "";
     byId("round-pattern").value = saved?.pattern || "One line";
-    byId("round-total").value = saved?.song_total ?? "";
   }
+  if (!totalDirty) byId("round-total").value = playlists[selected]?.song_total ?? "";
   renderPlaylistButtons();
 }
 
@@ -281,7 +289,7 @@ function confirmPlaylistAction(action, slot, playlist) {
 
 async function playlistAction(action) {
   if (commandPending) return;
-  if (backupPending && ["save", "delete", "reset"].includes(action)) return;
+  if (backupPending && ["save", "save-total", "delete", "reset"].includes(action)) return;
   const slot = roundSlot.value;
   const path = `/api/playlists/${slot}`;
   const saved = playlists[slot];
@@ -312,13 +320,27 @@ async function playlistAction(action) {
       if (!byId("round-total-field").hidden) plan.song_total = total.value ? total.valueAsNumber : null;
       playlists[slot] = await api(path, "PUT", plan);
       draftDirty = false;
+      totalDirty = false;
       renderPlaylists();
       byId("round-editor").open = false;
       roundFeedback("Playlist saved. It is available on other connected devices.");
+    } else if (action === "save-total") {
+      const total = byId("round-total");
+      if (!total.reportValidity()) return;
+      const song_total = total.value ? total.valueAsNumber : null;
+      if ("full_song" in status) {
+        playlists[slot] = await api(`${path}/total`, "PATCH", { song_total });
+      } else {
+        playlists[slot] = await api(path, "PUT", { ...saved, song_total });
+      }
+      totalDirty = false;
+      renderPlaylists();
+      roundFeedback("Song total saved.");
     } else if (action === "delete") {
       await api(path, "DELETE", confirmation);
       delete playlists[slot];
       draftDirty = false;
+      totalDirty = false;
       renderPlaylists();
       roundFeedback("Saved playlist deleted.");
     } else if (action === "reset") {
@@ -445,11 +467,12 @@ async function transferBackup(file) {
     const count = Object.keys(backup.playlists).length;
     const description = count === 0 ? "This backup is empty. Importing it will clear all saved slots."
       : `This backup contains ${count === 1 ? "1 playlist" : `${count} playlists`} and will replace all saved slots.`;
-    const draft = draftDirty ? "\nUnsaved edits in this tab will be discarded." : "";
+    const draft = draftDirty || totalDirty ? "\nUnsaved edits in this tab will be discarded." : "";
     if (!window.confirm(`${description}${draft}\n\nImport this backup?`)) return;
     playlists = await api("/api/playlists", "PUT", backup);
     playlistsFetched = performance.now();
     draftDirty = false;
+    totalDirty = false;
     renderPlaylists();
     roundFeedback("Playlist backup imported and shared with connected devices.");
   } catch (error) {
@@ -583,11 +606,16 @@ byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
 byId("bingo-confirm-triple").addEventListener("click", confirmTripleBingo);
 roundSlot.addEventListener("change", () => {
   draftDirty = false;
+  totalDirty = false;
   roundFeedback("");
   renderPlaylists();
   byId("round-editor").open = !playlists[roundSlot.value];
 });
 byId("round-form").addEventListener("input", () => { draftDirty = true; });
+byId("round-total").addEventListener("input", () => {
+  totalDirty = true;
+  renderPlaylistButtons();
+});
 byId("round-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void playlistAction("save");
@@ -609,7 +637,7 @@ byId("audio-device").addEventListener("change", (event) => {
 });
 for (const [id, action] of Object.entries({
   "round-start": "start", "round-open": "open", "round-current": "use-current",
-  "round-delete": "delete", "round-reset": "reset",
+  "round-delete": "delete", "round-reset": "reset", "round-total-save": "save-total",
 })) {
   byId(id).addEventListener("click", () => void playlistAction(action));
 }

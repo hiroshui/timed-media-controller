@@ -64,6 +64,10 @@ class PlaylistSwitch(BaseModel):
     config: Settings
 
 
+class PlaylistTotal(BaseModel):
+    song_total: int | None = Field(ge=1, le=10000, strict=True)
+
+
 class RoundPosition(BaseModel):
     round_number: int = Field(ge=1, strict=True)
     song_number: int = Field(ge=1, strict=True)
@@ -214,7 +218,7 @@ def create_app(
         return await controller.command(action)
 
     @app.post("/api/playback/{action}")
-    async def playback(action: Literal["next", "previous", "restart"]) -> Status:
+    async def playback(action: Literal["next", "previous", "restart", "full-song"]) -> Status:
         return await controller.command(action)
 
     @app.post("/api/bingo")
@@ -252,6 +256,15 @@ def create_app(
     @app.put("/api/playlists/{slot}")
     async def save_playlist(slot: Slot, playlist: Playlist) -> Playlist:
         store.update(slot, playlist)
+        await controller.update_song_total(slot, playlist.playlist, playlist.song_total)
+        return playlist
+
+    @app.patch("/api/playlists/{slot}/total")
+    async def save_song_total(slot: Slot, total: PlaylistTotal) -> Playlist:
+        existing = store.get(slot)
+        playlist = existing.model_copy(update={"song_total": total.song_total})
+        store.update(slot, playlist)
+        await controller.update_song_total(slot, playlist.playlist, playlist.song_total)
         return playlist
 
     @app.delete("/api/playlists/{slot}", status_code=204)
