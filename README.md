@@ -11,11 +11,11 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 3. Pick song duration and gap, then select **Start session**. The default is 30 seconds per song and a 3-second gap. **Continue first song** uses the current position once, then subsequent songs begin at zero. A fixed offset is clamped to leave up to one second of the track available.
 4. Use **BINGO** to pause while checking a card. **Resume song** continues at the saved Spotify position with the remaining excerpt time. **Resume gap** continues a paused gap. **Restart song** plays the same title from zero with a fresh countdown and keeps its song number. **Previous** and **Next** select another song. Confirm **Stop** to end the running session and pause the player. Stop the server with Ctrl+C when finished.
 
-Use **Apply settings** to change the duration or gap during a session. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
+Select a saved playlist to edit its song length, gap, and start position. **Apply settings** saves those values to that slot and applies them live when it is the active round. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
 **Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
 
-**Estimated session** appears under the countdown in the dashboard and TV viewer. It adds the configured excerpt time for every counted song and the gaps between songs in each saved playlist. Playlists without song totals are marked as missing from the estimate. Extra pauses, full-song overrides, and breaks between rounds add time beyond the estimate.
+**Estimated playlist** appears under the countdown in the dashboard and TV viewer when the current round has a song total. It uses the current playlist's song count, excerpt duration, and gaps between songs. The dashboard can preview the selected playlist while playback is stopped. Extra pauses and full-song overrides add time beyond the estimate.
 
 **Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
 
@@ -28,9 +28,9 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. During a running or paused round, pick a different saved slot with a first-song link and choose **Switch and start**. Confirm the switch to end the previous round and start the selected one. Previous rounds stay in **Full history**.
 4. If a slot has only a playlist link, choose **Open on Mac**, then select the intended song in the Spotify desktop app. Use **Use current song** to start the named round. This also works as a fallback if Spotify rejects a cue. The original **Start session** button uses the current player context without opening a named round.
 
-There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Duration and gap come from the dashboard when you start each round. A saved cue starts at position zero unless **Fixed offset** is selected.
+There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Each slot keeps its own timing, and the controller loads it when starting or switching playlists. A saved cue starts at position zero unless **Fixed offset** is selected.
 
-Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, and optional song totals. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
+Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, optional song totals, and timing. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
 
 To remove a slot, open **Edit selected playlist → Delete playlist**, confirm the prompt, then type the exact playlist name. The current playback and earlier history remain available.
 
@@ -67,7 +67,9 @@ If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Loc
 
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
-For a **Three lines** round, press **BINGO**, check the winning card, then choose **Confirm triple bingo**. This ends playback and rolls the round's played songs once in chronological order on the TV, at three seconds per title. A TV page reload joins the credits in progress.
+Press **BINGO** to pause and check the winning card. Press the same button again and confirm **Sicher beenden?** to finish the playlist. The TV shows the thank-you message for four seconds and then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
+
+Edit **Gästeliste und Abspann** in settings and enter one name per line. After saving, press **Willkommen** to display each guest's name for three seconds on the TV. The welcome leaves playback controls and timing as they were.
 
 The TV heading shows the saved playlist name. If the TV starts its screensaver, look for **Display & Sounds → Screensaver → Start Time → Never** or disable **Ambient Experience** if that is what appears. Check the TV's sleep timer if the panel goes black. A page served over the local HTTP address cannot request the browser's Screen Wake Lock. [Grundig Fire TV manual](https://manuals.grundig.com/fileadmin/Export/Manuals/TRD/01_TRD000_de.pdf), [Amazon Ambient Experience](https://digprjsurvey.amazon.com/csad/help/node/G2XGAC3JW2FRVLRF), [Screen Wake Lock secure-context requirements](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API)
 

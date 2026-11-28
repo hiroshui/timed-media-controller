@@ -53,8 +53,20 @@ input, button {
 input { width: min(100%, 14rem); background: #292d37; color: inherit; }
 button { background: #d7f88d; color: #202818; font-weight: 680; }
 :focus-visible { outline: 2px solid #d7f88d; outline-offset: 3px; }
-#viewer-credits { margin-top: 3vh; }
-#viewer-credits-title { color: #facc89; margin: 0; font-size: clamp(2rem, 7vw, 5.5rem); }
+#viewer-credits, #viewer-welcome { margin-top: 3vh; }
+#viewer-credits-title, #viewer-welcome-title {
+  color: #facc89;
+  margin: 0;
+  font-size: clamp(2rem, 7vw, 5.5rem);
+}
+#viewer-welcome { padding-top: 12vh; }
+#viewer-welcome-guest, #viewer-credits-intro {
+  margin: 8vh 0 0;
+  color: #d7f88d;
+  font-size: clamp(1.8rem, 7vw, 5rem);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
 #viewer-credits-round { color: #c4c6cf; font-size: clamp(1rem, 2vw, 1.45rem); }
 #viewer-credits-scroll {
   height: 57vh;

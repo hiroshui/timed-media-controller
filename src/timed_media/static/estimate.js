@@ -1,7 +1,7 @@
 "use strict";
 
 function renderSessionEstimate(element, estimate) {
-  if (!estimate || !estimate.counted_playlists) {
+  if (!estimate || !estimate.playlist_title) {
     element.hidden = true;
     return;
   }
@@ -10,10 +10,7 @@ function renderSessionEstimate(element, estimate) {
   const rest = minutes % 60;
   const time = estimate.seconds < 60 ? `${estimate.seconds} s`
     : hours ? `${hours} h ${rest} min` : `${minutes} min`;
-  const complete = estimate.counted_playlists === estimate.playlist_count;
-  const label = complete ? "Estimated session" : "Estimate for counted playlists";
   const songs = estimate.song_count === 1 ? "1 song" : `${estimate.song_count} songs`;
-  const coverage = complete ? "" : ` · ${estimate.counted_playlists}/${estimate.playlist_count} playlists`;
-  element.textContent = `${label} · ${time} · ${songs}${coverage}`;
+  element.textContent = `Estimated playlist · ${time} · ${songs}`;
   element.hidden = false;
 }

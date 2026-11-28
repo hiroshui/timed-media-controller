@@ -12,6 +12,7 @@ let fetchedAt = 0;
 let historyKey = "";
 let configKey = "";
 let settingsDirty = false;
+let settingsSlot = "";
 let requestPending = false;
 let commandPending = false;
 let waitingForPin = false;
@@ -27,6 +28,9 @@ const roundSlot = byId("round-slot");
 const backupInput = byId("round-import-file");
 let audioPending = false;
 let selectedAudio = "";
+let eventSettings;
+let eventDirty = false;
+let eventPending = false;
 
 function setText(id, value) {
   const element = byId(id);
@@ -135,10 +139,15 @@ function showMetadata() {
 }
 
 function render(value) {
+  if (status && status.round_number !== value.round_number) renderSessionEstimate(byId("session-estimate"), null);
   status = value;
   fetchedAt = performance.now();
   if ("session_estimate" in value) renderSessionEstimate(byId("session-estimate"), value.session_estimate);
-  const { state, player_available, song_number, config } = status;
+  if ("event" in value) {
+    eventSettings = value.event;
+    renderEventSettings();
+  }
+  const { state, player_available, song_number } = status;
   const active = ["playing", "paused", "gap", "transitioning"].includes(state);
   const labels = { idle: "Ready", gap: "Between songs", error: "Playback error", transitioning: "Changing song" };
   const pauseLabel = { bingo: "Bingo pause", spotify: "Paused in player" };
@@ -153,8 +162,6 @@ function render(value) {
   byId("round-info").hidden = !status.round_name;
   setText("round-info", status.round_name
     ? `Round ${status.round_number} · ${status.round_name} · ${status.winning_pattern}` : "");
-  byId("settings").disabled = commandPending;
-  byId("settings-apply").disabled = !settingsDirty || commandPending;
   byId("start").hidden = active;
   byId("pause").hidden = !["playing", "gap"].includes(state);
   byId("resume").hidden = state !== "paused";
@@ -171,12 +178,32 @@ function render(value) {
   setText("full-song", status.full_song ? "Full song enabled" : "Play full song");
   byId("clear").disabled = active || commandPending || status.history_count === 0;
   byId("viewer-reveal").disabled = !song_number || commandPending || state === "transitioning"
-    || status.triple_bingo_confirmed;
+    || status.bingo_confirmed;
   setText("viewer-reveal", status.viewer_revealed ? "Hide on TV" : "Reveal on TV");
-  const triple = byId("bingo-confirm-triple");
-  triple.hidden = !("triple_bingo_confirmed" in status) || state !== "paused" || status.pause_reason !== "bingo"
-    || status.winning_pattern?.toLowerCase() !== "three lines";
-  triple.disabled = commandPending;
+  const confirming = "bingo_confirmed" in status && state === "paused" && status.pause_reason === "bingo";
+  setText("bingo-label", confirming ? "BINGO bestätigen" : "BINGO");
+  setText("bingo-caption", confirming ? "Runde beenden und Abspann zeigen" : "Pause for verification");
+  renderSettings();
+  showMetadata();
+  renderPlaylistButtons();
+  showError();
+  drawClock();
+}
+
+function renderSettings() {
+  const plan = playlists[roundSlot.value];
+  const slot = plan?.settings ? roundSlot.value : "";
+  if (slot !== settingsSlot) {
+    settingsSlot = slot;
+    settingsDirty = false;
+    configKey = "";
+    settingsFeedback("");
+  }
+  setText("settings-title", slot ? `Settings · ${plan.name}` : "Session settings");
+  byId("settings").disabled = commandPending;
+  byId("settings-apply").disabled = !settingsDirty || commandPending;
+  const config = slot ? plan.settings : status?.config;
+  if (!config) return;
   const nextConfigKey = JSON.stringify(config);
   if (!settingsDirty && nextConfigKey !== configKey) {
     configKey = nextConfigKey;
@@ -186,10 +213,6 @@ function render(value) {
     byId("offset").value = config.offset;
     showSettingsFields();
   }
-  showMetadata();
-  renderPlaylistButtons();
-  showError();
-  drawClock();
 }
 
 function configSongTotal(total, song) {
@@ -226,6 +249,7 @@ function renderPlaylistButtons() {
   const active = ["playing", "paused", "gap", "transitioning"].includes(status?.state);
   const canSwitch = status && "song_total" in status && status.state !== "transitioning"
     && status.round_slot !== Number(roundSlot.value);
+  roundSlot.disabled = commandPending;
   byId("round-total-field").hidden = !status || !("song_total" in status);
   byId("round-total-save").disabled = !saved || !totalDirty || commandPending || backupPending;
   byId("round-start").disabled = !saved?.first_track || (active && !canSwitch) || commandPending;
@@ -267,6 +291,7 @@ function renderPlaylists() {
   }
   if (!totalDirty) byId("round-total").value = playlists[selected]?.song_total ?? "";
   renderPlaylistButtons();
+  renderSettings();
 }
 
 function roundFeedback(message) {
@@ -307,6 +332,7 @@ async function playlistAction(action) {
   commandPending = true;
   roundFeedback("");
   renderPlaylistButtons();
+  renderSettings();
   buttons.forEach((button) => { button.disabled = true; });
   try {
     if (action === "save") {
@@ -353,7 +379,12 @@ async function playlistAction(action) {
       await api(`${path}/open`, "POST");
       roundFeedback("Playlist sent to Spotify on the Mac. Select a song there, then choose Use current song.");
     } else {
-      const config = currentConfig();
+      let config;
+      if (saved?.settings) {
+        if (settingsDirty) await saveSelectedTiming(slot, saved, currentConfig());
+      } else {
+        config = currentConfig();
+      }
       const next = switching ? await api(`${path}/switch`, "POST", {
         expected_round: expectedRound, playlist: saved.playlist, first_track: saved.first_track, config,
       }) : await api(`${path}/${action}`, "POST", config);
@@ -376,6 +407,11 @@ function settingsFeedback(message) {
   byId("settings-feedback").hidden = !message;
 }
 
+async function saveSelectedTiming(slot, plan, settings) {
+  playlists[slot] = await api(`/api/playlists/${slot}/settings`, "PATCH", { playlist: plan.playlist, settings });
+  settingsDirty = false;
+}
+
 async function applySettings(event) {
   event.preventDefault();
   if (commandPending || !settingsDirty) return;
@@ -383,6 +419,13 @@ async function applySettings(event) {
     const config = currentConfig();
     commandPending = true;
     render(status);
+    const slot = roundSlot.value;
+    const plan = playlists[slot];
+    if (plan?.settings) {
+      await saveSelectedTiming(slot, plan, config);
+      settingsFeedback(`Settings saved for ${plan.name}.`);
+      return;
+    }
     const next = await api("/api/config", "PUT", config);
     settingsDirty = false;
     render(next);
@@ -415,20 +458,40 @@ async function toggleViewerReveal() {
   }
 }
 
-async function confirmTripleBingo() {
-  if (commandPending || !status || !window.confirm("Confirm triple bingo and show this round’s songs on TV?")) return;
-  commandPending = true;
-  commandError = "";
-  render(status);
+function renderEventSettings() {
+  if (!eventSettings) return;
+  byId("event-settings").hidden = false;
+  if (!eventDirty) {
+    byId("event-guests").value = eventSettings.guests.join("\n");
+    byId("credits-message").value = eventSettings.credits_message;
+  }
+  byId("welcome").disabled = eventPending || eventDirty || !eventSettings.guests.length;
+  byId("event-save").disabled = eventPending || !eventDirty;
+}
+
+async function runEventAction(save) {
+  if (eventPending || !eventSettings) return;
+  const feedback = byId("event-feedback");
+  eventPending = true;
+  renderEventSettings();
   try {
-    const { round_number, song_number } = status;
-    render(await api("/api/bingo/confirm-triple", "POST", { round_number, song_number }));
+    if (save) {
+      const guests = byId("event-guests").value.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
+      eventSettings = await api("/api/event", "PUT", {
+        guests, credits_message: byId("credits-message").value.trim(),
+      });
+      eventDirty = false;
+      setText("event-feedback", "Gästeliste und Dank gespeichert.");
+    } else {
+      await api("/api/viewer/welcome", "POST");
+      setText("event-feedback", "Die Gäste werden am TV begrüßt.");
+    }
   } catch (error) {
-    commandError = error.message;
+    setText("event-feedback", error.message);
   } finally {
-    commandPending = false;
-    render(status);
-    void refresh();
+    eventPending = false;
+    feedback.hidden = false;
+    renderEventSettings();
   }
 }
 
@@ -526,7 +589,8 @@ async function refresh() {
   if (requestPending || commandPending || waitingForPin) return;
   requestPending = true;
   try {
-    const value = await api("/api/status");
+    const slot = roundSlot.value;
+    const value = await api(slot ? `/api/status?preview_slot=${encodeURIComponent(slot)}` : "/api/status");
     if (commandPending) return;
     byId("login").hidden = true;
     byId("dashboard").hidden = false;
@@ -569,7 +633,12 @@ async function refresh() {
 for (const button of buttons) {
   button.addEventListener("click", async (event) => {
     if (commandPending) return;
-    const path = button.dataset.action;
+    const confirmingBingo = button.id === "bingo" && status && "bingo_confirmed" in status
+      && status.state === "paused" && status.pause_reason === "bingo";
+    if (confirmingBingo && !window.confirm(
+      "Sicher beenden?\n\nDer Gewinn wird bestätigt. Die Playlist endet und der Abspann startet am TV."
+    )) return;
+    const path = confirmingBingo ? "/api/bingo/confirm" : button.dataset.action;
     if (button.id === "stop" && !window.confirm(
       "Sind Sie wirklich sicher, dass Sie den laufenden Durchgang stoppen möchten?\n\n"
       + "Die Wiedergabe wird angehalten. Der bisherige Verlauf bleibt erhalten."
@@ -580,8 +649,11 @@ for (const button of buttons) {
     const viaKeyboard = event.detail === 0;
     buttons.forEach((control) => { control.disabled = true; });
     try {
-      const next = await api(path, "POST", button.id === "start" ? currentConfig() : undefined);
-      if (button.id === "start") settingsDirty = false;
+      const manualStart = button.id === "start" && !playlists[roundSlot.value]?.settings;
+      const body = confirmingBingo ? { round_number: status.round_number, song_number: status.song_number }
+        : manualStart ? currentConfig() : undefined;
+      const next = await api(path, "POST", body);
+      if (manualStart) settingsDirty = false;
       if (next) render(next);
     } catch (error) {
       commandError = error.message;
@@ -608,13 +680,26 @@ byId("settings-form").addEventListener("input", () => {
 });
 byId("settings-form").addEventListener("submit", applySettings);
 byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
-byId("bingo-confirm-triple").addEventListener("click", confirmTripleBingo);
+byId("event-form").addEventListener("input", () => {
+  eventDirty = true;
+  renderEventSettings();
+});
+byId("event-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void runEventAction(true);
+});
+byId("welcome").addEventListener("click", () => void runEventAction(false));
 roundSlot.addEventListener("change", () => {
+  if (settingsDirty && settingsSlot && !window.confirm("Discard the unapplied timing changes for this playlist?")) {
+    roundSlot.value = settingsSlot;
+    return;
+  }
   draftDirty = false;
   totalDirty = false;
   roundFeedback("");
   renderPlaylists();
   byId("round-editor").open = !playlists[roundSlot.value];
+  void refresh();
 });
 byId("round-form").addEventListener("input", () => { draftDirty = true; });
 byId("round-total").addEventListener("input", () => {

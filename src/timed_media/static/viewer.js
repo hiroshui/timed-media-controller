@@ -17,13 +17,22 @@ function renderViewer(status) {
   const remainder = seconds % 60;
   viewerElement("playlist").textContent = status.playlist_title || "Music Bingo";
   renderSessionEstimate(viewerElement("session-estimate"), status.session_estimate);
-  viewerElement("state").textContent = status.triple_bingo_confirmed ? "Triple bingo confirmed" : stateLabels[status.state];
+  const confirmed = status.bingo_confirmed || status.triple_bingo_confirmed;
+  viewerElement("state").textContent = confirmed ? "Bingo bestätigt" : stateLabels[status.state];
   viewerElement("login").hidden = true;
+  viewerElement("welcome").hidden = true;
   if (status.credits) {
     renderCredits(status);
     return;
   }
   clearCredits();
+  if (status.welcome) {
+    const welcome = status.welcome;
+    viewerElement("display").hidden = true;
+    viewerElement("welcome-guest").textContent = welcome.guests[Math.floor(welcome.elapsed / welcome.seconds_per_guest)];
+    viewerElement("welcome").hidden = false;
+    return;
+  }
   viewerElement("time").textContent = `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder}`;
   viewerElement("time-label").textContent = status.in_gap ? "Next song in"
     : status.full_song ? "Full song remaining" : "Song time remaining";
@@ -35,7 +44,7 @@ function renderViewer(status) {
     }
   }
   viewerElement("round").textContent = status.winning_pattern ? `${round} · ${status.winning_pattern}` : round;
-  viewerElement("title").textContent = status.triple_bingo_confirmed ? "Round complete"
+  viewerElement("title").textContent = confirmed ? "Round complete"
     : status.title || (status.song_number ? "Song hidden" : "Music bingo");
   viewerElement("artist").textContent = status.artist || "";
   viewerElement("login").hidden = true;
@@ -73,8 +82,9 @@ function renderCredits(status) {
   }
   credits = {
     round: status.round_number, elapsed: current.elapsed, seconds: current.seconds_per_song,
-    received: performance.now(),
+    intro: current.intro_seconds || 0, received: performance.now(),
   };
+  viewerElement("credits-intro").textContent = current.intro_text || "";
   if (!creditsFrame) creditsFrame = requestAnimationFrame(scrollCredits);
 }
 
@@ -82,9 +92,12 @@ function scrollCredits(now) {
   creditsFrame = 0;
   if (!credits) return;
   const elapsed = credits.elapsed + (now - credits.received) / 1000;
+  const intro = elapsed < credits.intro;
+  viewerElement("credits-intro").hidden = !intro;
+  const scroll = viewerElement("credits-scroll");
+  scroll.hidden = intro;
   const row = viewerElement("credits-list").firstElementChild;
-  if (!row) return;
-  viewerElement("credits-scroll").scrollTop = row.offsetHeight * elapsed / credits.seconds;
+  if (!intro && row) scroll.scrollTop = row.offsetHeight * (elapsed - credits.intro) / credits.seconds;
   creditsFrame = requestAnimationFrame(scrollCredits);
 }
 
@@ -102,6 +115,7 @@ function refreshViewer() {
       return;
     }
     viewerElement("display").hidden = true;
+    viewerElement("welcome").hidden = true;
     clearCredits();
     viewerElement("playlist").textContent = "Music Bingo";
     if (request.status === 401) {

@@ -13,17 +13,17 @@ import sys
 import time
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException, Path as RoutePath, Request, Response
+from fastapi import FastAPI, HTTPException, Path as RoutePath, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
 
 from .audio import AudioOutputs, MacAudio, MockAudio
-from .controller import Conflict, Controller, HistoryEntry, Round, Settings, Status, ViewerStatus
+from .controller import Conflict, Controller, HistoryEntry, Round, Settings, State, Status, ViewerStatus
 from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
 from .ownership import player_ownership
-from .playlists import MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore, SessionEstimate
+from .playlists import EventSettings, MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore, SessionEstimate
 
 STATIC = Path(__file__).with_name("static")
 LAN_NETWORKS = tuple(ip_network(block) for block in (
@@ -61,11 +61,16 @@ class PlaylistSwitch(BaseModel):
     expected_round: int = Field(ge=1, strict=True)
     playlist: str = Field(max_length=400)
     first_track: str = Field(max_length=400)
-    config: Settings
+    config: Settings | None = None
 
 
 class PlaylistTotal(BaseModel):
     song_total: int | None = Field(ge=1, le=10000, strict=True)
+
+
+class PlaylistSettings(BaseModel):
+    playlist: str = Field(max_length=400)
+    settings: Settings
 
 
 class RoundPosition(BaseModel):
@@ -78,11 +83,12 @@ class ViewerDisclosure(RoundPosition):
 
 
 class HostDashboard(Status):
-    session_estimate: SessionEstimate
+    session_estimate: SessionEstimate | None
+    event: EventSettings
 
 
 class TVDashboard(ViewerStatus):
-    session_estimate: SessionEstimate
+    session_estimate: SessionEstimate | None
 
 def lan_ip(value: str) -> bool:
     try:
@@ -196,18 +202,20 @@ def create_app(
         return LoginSession(token=role_token)
 
     @app.get("/api/status")
-    async def status() -> HostDashboard:
+    async def status(preview_slot: Annotated[int | None, Query(ge=1, le=MAX_PLAYLISTS)] = None) -> HostDashboard:
         current = controller.status()
-        return HostDashboard(
-            **current.model_dump(), session_estimate=store.estimate(current.config.duration, current.config.gap),
-        )
+        estimate = SessionEstimate.for_playlist(current.round_name, current.song_total, current.config)
+        if current.state in {State.IDLE, State.STOPPED, State.ERROR} and preview_slot is not None:
+            plan = store.entries.get(preview_slot)
+            if plan:
+                estimate = SessionEstimate.for_playlist(plan.name, plan.song_total, plan.settings)
+        return HostDashboard(**current.model_dump(), session_estimate=estimate, event=store.event)
 
     @app.get("/api/viewer")
     async def viewer_status() -> TVDashboard:
-        config = controller.config
-        return TVDashboard(
-            **controller.viewer_status().model_dump(), session_estimate=store.estimate(config.duration, config.gap),
-        )
+        view = controller.viewer_status()
+        estimate = SessionEstimate.for_playlist(view.playlist_title, view.song_total, controller.config)
+        return TVDashboard(**view.model_dump(), session_estimate=estimate)
 
     @app.post("/api/viewer/reveal")
     async def viewer_reveal(disclosure: ViewerDisclosure) -> Status:
@@ -239,9 +247,18 @@ def create_app(
     async def bingo() -> Status:
         return await controller.command("bingo")
 
-    @app.post("/api/bingo/confirm-triple")
-    async def confirm_triple_bingo(position: RoundPosition) -> Status:
-        return await controller.confirm_triple_bingo(position.round_number, position.song_number)
+    @app.post("/api/bingo/confirm")
+    async def confirm_bingo(position: RoundPosition) -> Status:
+        return await controller.confirm_bingo(position.round_number, position.song_number, store.event.credits_message)
+
+    @app.put("/api/event")
+    async def save_event(event: EventSettings) -> EventSettings:
+        store.save_event(event)
+        return store.event
+
+    @app.post("/api/viewer/welcome")
+    async def welcome_guests() -> Status:
+        return await controller.start_welcome(store.event.guests)
 
     @app.get("/api/history")
     async def history() -> list[HistoryEntry]:
@@ -269,8 +286,21 @@ def create_app(
 
     @app.put("/api/playlists/{slot}")
     async def save_playlist(slot: Slot, playlist: Playlist) -> Playlist:
+        existing = store.entries.get(slot)
+        if existing and existing.playlist == playlist.playlist and "settings" not in playlist.model_fields_set:
+            playlist = playlist.model_copy(update={"settings": existing.settings})
         store.update(slot, playlist)
         await controller.update_song_total(slot, playlist.playlist, playlist.song_total)
+        return playlist
+
+    @app.patch("/api/playlists/{slot}/settings")
+    async def save_playlist_settings(slot: Slot, config: PlaylistSettings) -> Playlist:
+        existing = store.get(slot)
+        if config.playlist != existing.playlist:
+            raise Conflict("The playlist changed. Review the selected slot and try again.")
+        playlist = existing.model_copy(update={"settings": config.settings})
+        store.update(slot, playlist)
+        await controller.settings(config.settings, playlist_scope=(slot, playlist.playlist))
         return playlist
 
     @app.patch("/api/playlists/{slot}/total")
@@ -301,7 +331,7 @@ def create_app(
             raise Conflict("The playlist changed or its name does not match. Review the slot and try again.")
         return await controller.reset_playlist(
             Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
-            plan.first_track, reset.expected_round,
+            plan.first_track, reset.expected_round, plan.settings,
         )
 
     @app.post("/api/playlists/{slot}/switch")
@@ -311,7 +341,7 @@ def create_app(
             raise Conflict("The playlist or first song changed. Review the slot and try again.")
         return await controller.start_playlist(
             Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
-            plan.first_track, switch.config, expected_round=switch.expected_round,
+            plan.first_track, switch.config or plan.settings, expected_round=switch.expected_round,
         )
 
     @app.post("/api/playlists/{slot}/{action}")
@@ -320,7 +350,8 @@ def create_app(
     ) -> Status:
         plan = store.get(slot)
         return await controller.start_playlist(
-            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total), plan.first_track, config,
+            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total), plan.first_track,
+            config or plan.settings,
             use_current=(action == "use-current"),
         )
 

@@ -164,6 +164,7 @@ def test_playlist_backup_round_trip_preserves_active_round_and_disk(tmp_path):
             "name": "Dreifach-Bingo 🎵", "playlist": "spotify:playlist:" + "A" * 22,
             "first_track": "spotify:track:" + "B" * 22, "pattern": "Three lines", "shuffle": True,
             "song_total": 25,
+            "settings": {"duration": 45, "gap": 5, "start_mode": "offset", "offset": 10},
         }
         client.put("/api/playlists/5", json=plan, headers=CONTROL).raise_for_status()
         saved = client.get("/api/playlists/export").json()
@@ -377,13 +378,13 @@ def test_host_can_switch_saved_playlists_from_paused_round_with_total_and_shuffl
         assert [entry["outcome"] for entry in client.get("/api/history").json()] == ["stopped", "playing"]
 
 
-def test_triple_bingo_credits_stop_round_and_expire_without_repeating():
+def test_bingo_credits_stop_any_round_and_expire_without_repeating():
     clock = [0.0]
     controller = Controller(MockMediaBackend(clock=lambda: clock[0]), clock=lambda: clock[0])
     host = "127.0.0.1:8765"
     app = create_app(controller, {host}, mock=True)
     plan = {"name": "Triple", "playlist": "spotify:playlist:" + "A" * 22,
-            "first_track": "spotify:track:" + "B" * 22, "pattern": "Three lines"}
+            "first_track": "spotify:track:" + "B" * 22, "pattern": "One line"}
     confirm = {"round_number": 1, "song_number": 2}
     with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
         client.put("/api/playlists/1", json=plan, headers=CONTROL).raise_for_status()
@@ -391,28 +392,30 @@ def test_triple_bingo_credits_stop_round_and_expire_without_repeating():
         clock[0] = 4
         client.post("/api/playback/next", headers=CONTROL).raise_for_status()
         clock[0] = 7
-        assert client.post("/api/bingo/confirm-triple", json=confirm, headers=CONTROL).status_code == 409
+        assert client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).status_code == 409
         assert client.get("/api/viewer").json()["credits"] is None
         client.post("/api/bingo", headers=CONTROL).raise_for_status()
         assert client.post(
-            "/api/bingo/confirm-triple", json=confirm | {"song_number": 1}, headers=CONTROL
+            "/api/bingo/confirm", json=confirm | {"song_number": 1}, headers=CONTROL
         ).status_code == 409
-        result = client.post("/api/bingo/confirm-triple", json=confirm, headers=CONTROL).raise_for_status().json()
+        result = client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).raise_for_status().json()
         assert result["state"] == "stopped" and result["player_state"] == "paused"
         current = client.get("/api/viewer").json()
-        assert current["triple_bingo_confirmed"]
+        assert current["bingo_confirmed"]
         assert [(item["number"], item["title"]) for item in current["credits"]["songs"]] == [
             (1, "Midnight Drive"), (2, "Open Window"),
         ]
         assert current["credits"]["seconds_per_song"] == 3
+        assert current["credits"]["intro_seconds"] == 4
+        assert current["credits"]["intro_text"] == "Danke fürs Spielen!"
         clock[0] += 4
         assert client.get("/api/viewer").json()["credits"]["elapsed"] == 4
-        assert client.post("/api/bingo/confirm-triple", json=confirm, headers=CONTROL).status_code == 409
-        clock[0] += 2
+        assert client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).status_code == 409
+        clock[0] += 6
         finished = client.get("/api/viewer").json()
-        assert finished["credits"] is None and finished["triple_bingo_confirmed"]
+        assert finished["credits"] is None and finished["bingo_confirmed"]
         client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
-        assert not client.get("/api/viewer").json()["triple_bingo_confirmed"]
+        assert not client.get("/api/viewer").json()["bingo_confirmed"]
 
 
 def test_tv_title_and_live_total_are_available_without_revealing_song():
@@ -432,19 +435,71 @@ def test_tv_title_and_live_total_are_available_without_revealing_song():
         assert visible["title"] is None and visible["full_song"]
 
 
-def test_session_estimate_includes_all_counted_playlists_on_host_and_tv():
-    _, client = setup()
-    plan = {"name": "Round", "playlist": "spotify:playlist:" + "A" * 22}
-    with client:
-        for slot, total in [(1, 3), (2, 1), (3, None)]:
-            client.put(
-                f"/api/playlists/{slot}", json=plan | {"song_total": total}, headers=CONTROL,
-            ).raise_for_status()
-        partial = {"seconds": 126, "song_count": 4, "counted_playlists": 2, "playlist_count": 3}
-        assert client.get("/api/status").json()["session_estimate"] == partial
-        assert client.get("/api/viewer").json()["session_estimate"] == partial
-        client.patch("/api/playlists/3/total", json={"song_total": 2}, headers=CONTROL).raise_for_status()
-        client.put("/api/config", json={"duration": 45, "gap": 5}, headers=CONTROL).raise_for_status()
-        complete = {"seconds": 285, "song_count": 6, "counted_playlists": 3, "playlist_count": 3}
-        assert client.get("/api/status").json()["session_estimate"] == complete
-        assert client.get("/api/viewer").json()["session_estimate"] == complete
+def test_playlist_estimate_and_timing_follow_the_active_round(tmp_path):
+    from timed_media.playlists import PlaylistStore
+
+    store = PlaylistStore(tmp_path / "playlists.json")
+    host = "127.0.0.1:8765"
+    app = create_app(Controller(MockMediaBackend()), {host}, mock=True, playlists=store)
+    one = {"name": "One", "playlist": "spotify:playlist:" + "A" * 22,
+           "first_track": "spotify:track:" + "B" * 22, "song_total": 3}
+    two = one | {"name": "Two", "playlist": "spotify:playlist:" + "C" * 22, "song_total": 5}
+    with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
+        for slot, plan in [(1, one), (2, two)]:
+            client.put(f"/api/playlists/{slot}", json=plan, headers=CONTROL).raise_for_status()
+        client.patch(
+            "/api/playlists/1/settings", json={"playlist": one["playlist"], "settings": {"duration": 15, "gap": 2}},
+            headers=CONTROL,
+        ).raise_for_status()
+        first = {"seconds": 49, "song_count": 3, "playlist_title": "One"}
+        assert client.get("/api/status?preview_slot=1").json()["session_estimate"] == first
+        assert client.get("/api/viewer").json()["session_estimate"] is None
+        client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
+        client.patch(
+            "/api/playlists/2/settings", json={"playlist": two["playlist"], "settings": {"duration": 45, "gap": 5}},
+            headers=CONTROL,
+        ).raise_for_status()
+        assert client.get("/api/status?preview_slot=2").json()["session_estimate"] == first
+        assert client.get("/api/viewer").json()["session_estimate"] == first
+        switch = {"expected_round": 1, "playlist": two["playlist"], "first_track": two["first_track"]}
+        client.post("/api/playlists/2/switch", json=switch, headers=CONTROL).raise_for_status()
+        second = {"seconds": 245, "song_count": 5, "playlist_title": "Two"}
+        assert client.get("/api/status?preview_slot=1").json()["session_estimate"] == second
+        assert client.get("/api/viewer").json()["session_estimate"] == second
+        client.put("/api/playlists/2", json=two, headers=CONTROL).raise_for_status()
+        assert PlaylistStore(store.path).entries[2].settings.duration == 45
+        client.patch(
+            "/api/playlists/2/settings", json={"playlist": two["playlist"], "settings": {"duration": 20, "gap": 0}},
+            headers=CONTROL,
+        ).raise_for_status()
+        assert client.get("/api/viewer").json()["session_estimate"]["seconds"] == 100
+        assert client.get("/api/config").json()["duration"] == 20
+
+
+def test_guest_list_persists_and_welcome_is_an_independent_viewer_sequence(tmp_path):
+    from timed_media.playlists import PlaylistStore
+
+    store = PlaylistStore(tmp_path / "playlists.json")
+    clock = [0.0]
+    controller = Controller(MockMediaBackend(clock=lambda: clock[0]), clock=lambda: clock[0])
+    host = "127.0.0.1:8765"
+    app = create_app(controller, {host}, mock=True, playlists=store)
+    with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
+        assert client.post("/api/viewer/welcome", headers=CONTROL).status_code == 409
+        event = {"guests": ["Anne", "Jo"], "credits_message": "Danke, Team!"}
+        client.put("/api/event", json=event, headers=CONTROL).raise_for_status()
+        assert PlaylistStore(store.path).event.model_dump() == event
+        assert client.get("/api/viewer").json()["welcome"] is None
+        client.post("/api/session/start", headers=CONTROL).raise_for_status()
+        client.post("/api/viewer/welcome", headers=CONTROL).raise_for_status()
+        clock[0] = 3.1
+        viewer = client.get("/api/viewer").json()
+        assert viewer["welcome"] == {"elapsed": 3.1, "seconds_per_guest": 3, "guests": ["Anne", "Jo"]}
+        assert viewer["state"] == "playing" and viewer["song_number"] == 1
+        clock[0] = 6
+        assert client.get("/api/viewer").json()["welcome"] is None
+        client.post("/api/bingo", headers=CONTROL).raise_for_status()
+        client.post(
+            "/api/bingo/confirm", json={"round_number": 1, "song_number": 1}, headers=CONTROL,
+        ).raise_for_status()
+        assert client.get("/api/viewer").json()["credits"]["intro_text"] == "Danke, Team!"

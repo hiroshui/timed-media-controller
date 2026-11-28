@@ -80,7 +80,7 @@ class Status(BaseModel):
     last_error: str | None
     history_count: int
     viewer_revealed: bool
-    triple_bingo_confirmed: bool
+    bingo_confirmed: bool
 
 
 class CreditSong(BaseModel):
@@ -92,7 +92,15 @@ class CreditSong(BaseModel):
 class ViewerCredits(BaseModel):
     elapsed: float
     seconds_per_song: int
+    intro_seconds: int
+    intro_text: str
     songs: list[CreditSong]
+
+
+class ViewerWelcome(BaseModel):
+    elapsed: float
+    seconds_per_guest: int
+    guests: list[str]
 
 
 class ViewerStatus(BaseModel):
@@ -107,8 +115,9 @@ class ViewerStatus(BaseModel):
     full_song: bool
     title: str | None = None
     artist: str | None = None
-    triple_bingo_confirmed: bool = False
+    bingo_confirmed: bool = False
     credits: ViewerCredits | None = None
+    welcome: ViewerWelcome | None = None
 
 
 class Controller:
@@ -128,6 +137,9 @@ class Controller:
         self._viewer_revealed = False
         self._credits_started: float | None = None
         self._credits_songs: list[CreditSong] = []
+        self._credits_intro = ""
+        self._welcome_started: float | None = None
+        self._welcome_guests: list[str] = []
         self._lock = asyncio.Lock()
         self._play_remaining = 0.0
         self._full_song = False
@@ -165,7 +177,7 @@ class Controller:
             last_error=self.last_error,
             history_count=len(self.history),
             viewer_revealed=self._viewer_revealed,
-            triple_bingo_confirmed=self._credits_started is not None,
+            bingo_confirmed=self._credits_started is not None,
         )
 
     def viewer_status(self) -> ViewerStatus:
@@ -176,8 +188,16 @@ class Controller:
         credits = None
         if self._credits_started is not None:
             elapsed = max(0, self.clock() - self._credits_started)
-            if elapsed < len(self._credits_songs) * 3:
-                credits = ViewerCredits(elapsed=elapsed, seconds_per_song=3, songs=self._credits_songs)
+            if elapsed < 4 + len(self._credits_songs) * 3:
+                credits = ViewerCredits(
+                    elapsed=elapsed, seconds_per_song=3, intro_seconds=4,
+                    intro_text=self._credits_intro, songs=self._credits_songs,
+                )
+        welcome = None
+        if self._welcome_started is not None:
+            elapsed = max(0, self.clock() - self._welcome_started)
+            if elapsed < len(self._welcome_guests) * 3:
+                welcome = ViewerWelcome(elapsed=elapsed, seconds_per_guest=3, guests=self._welcome_guests)
         return ViewerStatus(
             state=status.state, round_number=status.round_number, song_number=status.song_number,
             song_total=status.song_total,
@@ -185,34 +205,49 @@ class Controller:
             remaining=status.gap_remaining if in_gap else status.playback_remaining,
             in_gap=in_gap, full_song=status.full_song,
             title=track.title if track else None, artist=track.artist if track else None,
-            triple_bingo_confirmed=confirmed, credits=credits,
+            bingo_confirmed=confirmed, credits=credits, welcome=welcome,
         )
 
-    async def confirm_triple_bingo(self, round_number: int, song_number: int) -> Status:
+    async def start_welcome(self, guests: list[str]) -> Status:
+        async with self._lock:
+            if self._closed:
+                raise Conflict("The controller is shutting down.")
+            if not guests:
+                raise Conflict("Save at least one guest name before starting the welcome.")
+            if self.viewer_status().credits is not None:
+                raise Conflict("Wait until the credits finish.")
+            self._welcome_guests = list(guests)
+            self._welcome_started = self.clock()
+            return self.status()
+
+    async def confirm_bingo(self, round_number: int, song_number: int, intro: str) -> Status:
         async with self._lock:
             if (
-                self.state != State.PAUSED or self.pause_reason != "bingo" or not self._round
-                or self._round.pattern.casefold() != "three lines"
+                self.state != State.PAUSED or self.pause_reason != "bingo" or not song_number
                 or (round_number, song_number) != (self._round_number, self._song_number)
             ):
-                raise Conflict("Pause for bingo in the current three-line round before confirming it.")
+                raise Conflict("Pause for bingo in the current round before confirming it.")
             try:
                 await self._stop()
             except MediaError as exc:
                 await self._fail(exc)
                 raise MediaError(self.last_error) from exc
             self._viewer_revealed = False
+            self._welcome_guests = []
+            self._welcome_started = None
             self._credits_songs = [
                 CreditSong(number=entry.number, title=entry.track.title, artist=entry.track.artist)
                 for entry in self.history
                 if entry.round_number == self._round_number and entry.played_seconds > 0
             ]
             self._credits_started = self.clock()
+            self._credits_intro = intro
             return self.status()
 
     def _clear_viewer_credits(self) -> None:
         self._credits_started = None
         self._credits_songs = []
+        self._credits_intro = ""
 
     async def reveal_to_viewers(self, reveal: bool, round_number: int, song_number: int) -> Status:
         async with self._lock:
@@ -519,10 +554,14 @@ class Controller:
             self._paused_from = State.GAP
         return status
 
-    async def settings(self, config: Settings) -> Status:
+    async def settings(self, config: Settings, *, playlist_scope: tuple[int, str] | None = None) -> Status:
         async with self._lock:
             if self._closed:
                 raise Conflict("The controller is shutting down.")
+            if playlist_scope is not None and (
+                not self._round or (self._round.slot, self._round.playlist) != playlist_scope
+            ):
+                return self.status()
             phase = self._paused_from if self.state == State.PAUSED else self.state
             if phase == State.PLAYING and self.entry and not self._full_song:
                 self._play_remaining = config.duration - self._played_this_excerpt
@@ -613,7 +652,7 @@ class Controller:
             await asyncio.sleep(0.12)
 
     async def reset_playlist(
-        self, round_info: Round, first_track: str, expected_round: int,
+        self, round_info: Round, first_track: str, expected_round: int, config: Settings | None = None,
     ) -> Status:
         async with self._lock:
             if self._closed or not isinstance(self.media, PlaylistBackend):
@@ -645,6 +684,8 @@ class Controller:
                         raise MediaError("Spotify did not confirm the paused start position.")
                     await asyncio.sleep(0.08)
                 self._needs_pause = False
+                if config is not None:
+                    self.config = config
                 self._new_round(round_info)
                 self.state = State.STOPPED
                 return self.status()

@@ -9,7 +9,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .controller import Conflict
+from .controller import Conflict, Settings
 from .media import MediaError
 
 MAX_PLAYLISTS = 12
@@ -38,6 +38,7 @@ class Playlist(BaseModel):
     pattern: str = Field(default="One line", max_length=48)
     song_total: int | None = Field(default=None, ge=1, le=10000, strict=True)
     shuffle: bool = Field(default=True, strict=True)
+    settings: Settings = Field(default_factory=Settings)
 
     @field_validator("shuffle")
     @classmethod
@@ -73,11 +74,33 @@ class PlaylistSeed(Playlist):
     slot: PlaylistSlot
 
 
+class EventSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    guests: list[str] = Field(default_factory=list, max_length=80)
+    credits_message: str = Field(default="Danke fürs Spielen!", min_length=1, max_length=140)
+
+    @field_validator("guests")
+    @classmethod
+    def validate_guests(cls, guests: list[str]) -> list[str]:
+        if any(not name or len(name) > 80 or not name.isprintable() for name in guests):
+            raise ValueError("Enter one printable name per line, up to 80 characters.")
+        return guests
+
+
 class SessionEstimate(BaseModel):
     seconds: int
     song_count: int
-    counted_playlists: int
-    playlist_count: int
+    playlist_title: str
+
+    @classmethod
+    def for_playlist(cls, title: str | None, count: int | None, config: Settings) -> "SessionEstimate | None":
+        if title is None or count is None:
+            return None
+        return cls(
+            seconds=count * config.duration + (count - 1) * config.gap,
+            song_count=count, playlist_title=title,
+        )
 
 
 class PlaylistStore:
@@ -85,11 +108,13 @@ class PlaylistStore:
         self.path = path
         self.entries: dict[int, Playlist] = {}
         self.seeded_files: set[str] = set()
+        self.event = EventSettings()
         if path and path.exists():
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
                 if "version" in raw:
                     files = raw.pop("seeded_files", [])
+                    self.event = EventSettings.model_validate(raw.pop("event", {}))
                     if not isinstance(files, list) or not all(isinstance(name, str) for name in files):
                         raise ValueError("Invalid playlist seed file record.")
                     self.seeded_files = set(files)
@@ -124,20 +149,13 @@ class PlaylistStore:
                     entries[slot] = playlist
             loaded.add(file.name)
         if loaded != self.seeded_files:
-            self._save(entries, loaded)
+            self._save(entries, loaded, self.event)
 
     def get(self, slot: int) -> Playlist:
         try:
             return self.entries[slot]
         except KeyError as exc:
             raise Conflict("Save a playlist in this slot first.") from exc
-
-    def estimate(self, duration: int, gap: int) -> SessionEstimate:
-        counts = [playlist.song_total for playlist in self.entries.values() if playlist.song_total is not None]
-        return SessionEstimate(
-            seconds=sum(count * duration + (count - 1) * gap for count in counts),
-            song_count=sum(counts), counted_playlists=len(counts), playlist_count=len(self.entries),
-        )
 
     def update(self, slot: int, playlist: Playlist | None) -> None:
         next_entries = self.entries.copy()
@@ -148,9 +166,12 @@ class PlaylistStore:
         self.replace(next_entries)
 
     def replace(self, next_entries: dict[int, Playlist]) -> None:
-        self._save(next_entries, self.seeded_files)
+        self._save(next_entries, self.seeded_files, self.event)
 
-    def _save(self, next_entries: dict[int, Playlist], seeded_files: set[str]) -> None:
+    def save_event(self, event: EventSettings) -> None:
+        self._save(self.entries, self.seeded_files, event)
+
+    def _save(self, next_entries: dict[int, Playlist], seeded_files: set[str], event: EventSettings) -> None:
         if self.path:
             pending = None
             try:
@@ -160,7 +181,7 @@ class PlaylistStore:
                 ) as file:
                     pending = Path(file.name)
                     backup = PlaylistBackup(version=1, playlists=next_entries).model_dump()
-                    json.dump({**backup, "seeded_files": sorted(seeded_files)}, file)
+                    json.dump({**backup, "seeded_files": sorted(seeded_files), "event": event.model_dump()}, file)
                 pending.replace(self.path)
             except OSError as exc:
                 raise MediaError(f"Could not save the playlist plan: {exc}") from exc
@@ -169,3 +190,4 @@ class PlaylistStore:
                     pending.unlink(missing_ok=True)
         self.entries = next_entries
         self.seeded_files = seeded_files
+        self.event = event

@@ -59,8 +59,9 @@
           <button id="next" data-action="/api/playback/next">Next</button>
         </div>
         <button id="full-song" type="button" class="quiet" data-action="/api/playback/full-song" hidden>Play full song</button>
-        <button id="bingo" class="bingo" data-action="/api/bingo">BINGO<span>Pause for verification</span></button>
-        <button id="bingo-confirm-triple" type="button" class="bingo" hidden>Confirm triple bingo</button>
+        <button id="bingo" class="bingo" data-action="/api/bingo"><strong id="bingo-label">BINGO</strong>
+          <span id="bingo-caption">Pause for verification</span>
+        </button>
         <div class="round-actions viewer-controls">
           <button id="viewer-reveal" type="button" class="quiet" disabled>Reveal on TV</button>
           <a href="/viewer" target="_blank" rel="noopener">Open TV view</a>
@@ -69,7 +70,7 @@
 
       <aside class="sidebar">
         <section class="panel settings">
-          <h2>Session settings</h2>
+          <h2 id="settings-title">Session settings</h2>
           <form id="settings-form">
             <fieldset id="settings">
               <label for="duration">Song duration</label>
@@ -109,6 +110,22 @@
             </fieldset>
           </form>
           <p id="settings-feedback" class="field-help" role="status" hidden></p>
+          <div id="event-settings" hidden>
+            <div class="round-actions">
+              <button id="welcome" type="button" disabled>Willkommen</button>
+            </div>
+            <details>
+              <summary>Gästeliste und Abspann</summary>
+              <form id="event-form">
+                <label class="field-label" for="event-guests">Ein Gast pro Zeile</label>
+                <textarea id="event-guests" rows="4" maxlength="6500"></textarea>
+                <label class="field-label" for="credits-message">Dank im Abspann</label>
+                <input id="credits-message" maxlength="140" required>
+                <button id="event-save" type="submit" disabled>Speichern</button>
+              </form>
+            </details>
+            <p id="event-feedback" class="field-help" role="status" hidden></p>
+          </div>
           <div class="privacy">
             <label><input id="privacy" type="checkbox"> Audience mode</label>
           </div>
