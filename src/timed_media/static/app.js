@@ -167,6 +167,8 @@ function render(value) {
   byId("resume").hidden = state !== "paused";
   setText("resume", status.paused_from === "gap" ? "Resume gap" : "Resume song");
   byId("start").disabled = commandPending;
+  byId("continue-round").hidden = state !== "error" || !song_number || !status.track;
+  byId("continue-round").disabled = commandPending;
   byId("stop").disabled = commandPending || (!active && state !== "error");
   for (const id of ["previous", "restart", "next", "bingo", "pause", "resume"]) {
     byId(id).disabled = !active || commandPending || state === "transitioning";
@@ -664,11 +666,17 @@ for (const button of buttons) {
     buttons.forEach((control) => { control.disabled = true; });
     try {
       const manualStart = button.id === "start";
+      const continuingRound = button.id === "continue-round";
+      const previousTiming = continuingRound ? status.config : null;
       const body = confirmingBingo ? { round_number: status.round_number, song_number: status.song_number, winner: winner.trim() }
+        : continuingRound ? { ...previousTiming, start_mode: "continue" }
         : manualStart ? currentConfig() : undefined;
       const next = await api(path, "POST", body);
       if (manualStart) settingsDirty = false;
       if (next) render(next);
+      if (continuingRound && previousTiming.start_mode !== "continue") {
+        render(await api("/api/config", "PUT", previousTiming));
+      }
     } catch (error) {
       commandError = error.message;
     } finally {

@@ -96,6 +96,7 @@ Type a key followed by Return. **p** pauses, **r** resumes, **b** pauses for bin
 - Spotify may start audio when advancing or after a natural track end. The controller requests a pause and waits for the state to settle before seeking and playing the next excerpt. A brief lead-in is possible. The elapsed duration is approximate and depends on Spotify and AppleScript response time.
 - Keep the Mac awake and Spotify running during the event. The Mac's audio output is the baseline setup. Spotify Connect and Sonos timing and seeking are unverified.
 - When a media command fails, the controller tries to pause and displays the error. If the app or player becomes unreachable or is force-killed, check the Spotify controls directly.
+- If Spotify has already selected the next song after a transition error, **Continue this round** plays the current Spotify queue and keeps the round and its history. Use the selected-playlist start to begin a separate round.
 - Only one controller process can own Spotify for the logged-in user. The browser and CLI share that process lock. Multiple browsers connected to one web server see the same session.
 
 ## Local HTTP API

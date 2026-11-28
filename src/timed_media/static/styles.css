@@ -111,6 +111,7 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 1rem; }
 #artist { font-size: .9rem; margin-top: .35rem; }
 .control-actions, .track-actions { display: grid; gap: .45rem; margin-bottom: .45rem; }
 .control-actions { grid-template-columns: 2fr 1fr; }
+#continue-round { width: 100%; margin-bottom: .45rem; }
 .track-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .track-actions button { padding-inline: .38rem; }
 button, input, select { font: inherit; }
