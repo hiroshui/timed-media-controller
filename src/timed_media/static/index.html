@@ -110,7 +110,7 @@
           </details>
         </section>
         <section class="panel round-panel">
-          <h2>Playlist rounds</h2>
+          <h2 id="round-heading">Playlist rounds</h2>
           <label class="field-label" for="round-slot">Saved playlist</label>
           <select id="round-slot"></select>
           <div class="round-actions">
@@ -143,6 +143,11 @@
               </div>
             </form>
           </details>
+          <div class="round-actions">
+            <button id="round-export" type="button" class="quiet">Export JSON</button>
+            <button id="round-import" type="button" class="quiet">Import JSON</button>
+            <input id="round-import-file" type="file" accept=".json,application/json" aria-labelledby="round-heading" hidden>
+          </div>
           <p id="round-feedback" class="field-help" role="status" hidden></p>
         </section>
         <section id="history-panel" class="panel history-panel">

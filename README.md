@@ -24,6 +24,8 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 
 There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Duration and gap come from the dashboard when you start each round. A saved cue starts at position zero unless **Fixed offset** is selected.
 
+Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, and shuffle settings. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
+
 ## Run a music bingo round
 
 - Give each player a distinct card generated from the playlist for that round. Announce the winning pattern before playback. A line usually means a row, column, or diagonal. For double or triple bingo, players complete two or three distinct lines on the same card. Other patterns include four corners and a full card. Agree on the free-space and tie rules in advance.
@@ -68,7 +70,7 @@ Send `X-Timed-Media-Control: 1` with mutations and add `Authorization: Bearer <t
 
 Other POST actions are `/api/session/{pause,resume,stop}`, `/api/playback/{next,previous,restart}`, `/api/bingo`, and `/api/history/clear`. Conflicting actions return HTTP 409, validation errors return 422, and media errors return 503.
 
-`GET /api/playlists` lists saved slots. Use `PUT` or `DELETE /api/playlists/{slot}` to edit one, and `POST /api/playlists/{slot}/{open,start,use-current}` to prepare or begin a round. The start routes accept the same settings JSON as session start. `GET /api/audio` returns the Mac's output devices and selected device, and `PUT /api/audio` accepts the numeric `device` ID.
+`GET /api/playlists` lists saved slots. `GET /api/playlists/export` returns the versioned JSON backup, and `PUT /api/playlists` validates that format and replaces all saved slots. Use `PUT` or `DELETE /api/playlists/{slot}` to edit one, and `POST /api/playlists/{slot}/{open,start,use-current}` to prepare or begin a round. The start routes accept the same settings JSON as session start. `GET /api/audio` returns the Mac's output devices and selected device, and `PUT /api/audio` accepts the numeric `device` ID.
 
 ## Media terms and license
 

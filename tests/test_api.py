@@ -147,3 +147,55 @@ def test_audio_outputs_are_shared_and_require_lan_credentials():
         assert client.get("/api/audio", headers=auth).json()["selected"] == 2
         assert client.put("/api/audio", json={"device": "2"}, headers=auth | CONTROL).status_code == 422
         assert client.put("/api/audio", json={"device": 99}, headers=auth | CONTROL).status_code == 503
+
+
+def test_playlist_backup_round_trip_preserves_active_round_and_disk(tmp_path):
+    from timed_media.playlists import PlaylistStore
+
+    store = PlaylistStore(tmp_path / "playlists.json")
+    controller = Controller(MockMediaBackend())
+    host = "127.0.0.1:8765"
+    app = create_app(controller, {host}, mock=True, playlists=store)
+    with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
+        plan = {
+            "name": "Dreifach-Bingo 🎵", "playlist": "spotify:playlist:" + "A" * 22,
+            "first_track": "spotify:track:" + "B" * 22, "pattern": "Three lines", "shuffle": True,
+        }
+        client.put("/api/playlists/5", json=plan, headers=CONTROL).raise_for_status()
+        saved = client.get("/api/playlists/export").json()
+        assert saved == {"version": 1, "playlists": {"5": plan}}
+        client.post("/api/playlists/5/start", headers=CONTROL).raise_for_status()
+        client.put("/api/playlists/1", json=plan | {"name": "To replace"}, headers=CONTROL).raise_for_status()
+        restored = client.put("/api/playlists", json=saved, headers=CONTROL)
+        assert restored.json() == {"5": plan}
+        assert PlaylistStore(store.path).entries[5].model_dump() == plan
+        assert len(PlaylistStore(store.path).entries) == 1
+        assert client.get("/api/status").json()["state"] == "playing"
+        assert len(client.get("/api/history").json()) == 1
+
+
+def test_backup_import_rejects_invalid_files_without_replacing_slots():
+    _, client = setup()
+    plan = {"name": "Saved", "playlist": "spotify:playlist:" + "A" * 22}
+    with client:
+        client.put("/api/playlists/1", json=plan, headers=CONTROL).raise_for_status()
+        original = client.get("/api/playlists").json()
+        for invalid in (
+            {"version": 2, "playlists": {}},
+            {"version": 1, "playlists": {"13": plan}},
+            {"version": 1, "playlists": {"2": plan, "3": plan | {"playlist": "bad"}}},
+        ):
+            assert client.put("/api/playlists", json=invalid, headers=CONTROL).status_code == 422
+            assert client.get("/api/playlists").json() == original
+
+
+def test_playlist_backups_keep_lan_auth_and_control_header_requirements():
+    _, client = setup("192.168.1.10:8765", token="test-secret", peer="192.168.1.11")
+    auth = {"Authorization": "Bearer test-secret"}
+    backup = {"version": 1, "playlists": {}}
+    with client:
+        assert client.get("/api/playlists/export").status_code == 401
+        assert client.get("/api/playlists/export", headers=auth).json() == backup
+        assert client.put("/api/playlists", json=backup, headers=CONTROL).status_code == 401
+        assert client.put("/api/playlists", json=backup, headers=auth).status_code == 403
+        assert client.put("/api/playlists", json=backup, headers=auth | CONTROL).status_code == 200

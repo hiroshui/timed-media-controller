@@ -21,7 +21,7 @@ from .audio import AudioOutputs, MacAudio, MockAudio
 from .controller import Conflict, Controller, HistoryEntry, Settings, Status
 from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
 from .ownership import player_ownership
-from .playlists import MAX_PLAYLISTS, Playlist, PlaylistStore
+from .playlists import MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore
 
 STATIC = Path(__file__).with_name("static")
 LAN_NETWORKS = tuple(ip_network(block) for block in (
@@ -153,6 +153,15 @@ def create_app(
 
     @app.get("/api/playlists")
     async def list_playlists() -> dict[int, Playlist]:
+        return store.entries
+
+    @app.get("/api/playlists/export")
+    async def export_playlists() -> PlaylistBackup:
+        return PlaylistBackup(version=1, playlists=store.entries)
+
+    @app.put("/api/playlists")
+    async def import_playlists(backup: PlaylistBackup) -> dict[int, Playlist]:
+        store.replace(backup.playlists)
         return store.entries
 
     @app.put("/api/playlists/{slot}")

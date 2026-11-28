@@ -20,7 +20,9 @@ let revealKey = "";
 let playlists = {};
 let playlistsFetched = -Infinity;
 let draftDirty = false;
+let backupPending = false;
 const roundSlot = byId("round-slot");
+const backupInput = byId("round-import-file");
 let audioPending = false;
 let selectedAudio = "";
 
@@ -200,8 +202,10 @@ function renderPlaylistButtons() {
   byId("round-start").disabled = !saved?.first_track || active || commandPending;
   byId("round-open").disabled = !saved || active || commandPending;
   byId("round-current").disabled = !saved || active || commandPending;
-  byId("round-delete").disabled = !saved || commandPending;
-  byId("round-save").disabled = commandPending;
+  byId("round-delete").disabled = !saved || commandPending || backupPending;
+  byId("round-save").disabled = commandPending || backupPending;
+  byId("round-import").disabled = backupPending || commandPending;
+  byId("round-export").disabled = backupPending || commandPending;
   const help = active ? "Stop the current session before starting a playlist round."
     : saved?.first_track ? "" : saved
     ? "Open the playlist on the Mac, or save its first song link for one-click starts."
@@ -239,6 +243,7 @@ function roundFeedback(message) {
 
 async function playlistAction(action) {
   if (commandPending) return;
+  if (backupPending && ["save", "delete"].includes(action)) return;
   const slot = roundSlot.value;
   const path = `/api/playlists/${slot}`;
   if (action === "delete" && !window.confirm("Remove this saved playlist? Played songs remain in history.")) return;
@@ -279,6 +284,57 @@ async function playlistAction(action) {
     commandPending = false;
     if (status) render(status);
     void refresh();
+  }
+}
+
+function downloadBackup(backup) {
+  const file = new Blob([JSON.stringify(backup, null, 2) + "\n"], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = "timed-media-playlists.json";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+async function transferBackup(file) {
+  if (commandPending || backupPending) return;
+  backupPending = true;
+  roundFeedback("");
+  renderPlaylistButtons();
+  try {
+    if (!file) {
+      downloadBackup(await api("/api/playlists/export"));
+      roundFeedback("Playlist backup downloaded.");
+      return;
+    }
+    if (file.size > 64 * 1024) throw new Error("The playlist backup is too large. Choose a JSON file under 64 KB.");
+    let backup;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      throw new Error("The file could not be read as JSON.");
+    }
+    if (backup?.version !== 1 || !backup.playlists || typeof backup.playlists !== "object" ||
+        Array.isArray(backup.playlists)) {
+      throw new Error("Choose a version 1 playlist backup exported by Timed Media Controller.");
+    }
+    const count = Object.keys(backup.playlists).length;
+    const description = count === 0 ? "This backup is empty. Importing it will clear all saved slots."
+      : `This backup contains ${count === 1 ? "1 playlist" : `${count} playlists`} and will replace all saved slots.`;
+    const draft = draftDirty ? "\nUnsaved edits in this tab will be discarded." : "";
+    if (!window.confirm(`${description}${draft}\n\nImport this backup?`)) return;
+    playlists = await api("/api/playlists", "PUT", backup);
+    playlistsFetched = performance.now();
+    draftDirty = false;
+    renderPlaylists();
+    roundFeedback("Playlist backup imported and shared with connected devices.");
+  } catch (error) {
+    roundFeedback(error.message);
+  } finally {
+    backupPending = false;
+    renderPlaylistButtons();
   }
 }
 
@@ -330,13 +386,15 @@ async function refresh() {
     byId("dashboard").hidden = false;
     connectionError = "";
     render(value);
-    if (performance.now() - playlistsFetched > 2000) {
+    if (!backupPending && performance.now() - playlistsFetched > 2000) {
       const saved = await api("/api/playlists");
       if (commandPending) return;
-      playlistsFetched = performance.now();
-      if (!roundSlot.options.length || JSON.stringify(saved) !== JSON.stringify(playlists)) {
-        playlists = saved;
-        renderPlaylists();
+      if (!backupPending) {
+        playlistsFetched = performance.now();
+        if (!roundSlot.options.length || JSON.stringify(saved) !== JSON.stringify(playlists)) {
+          playlists = saved;
+          renderPlaylists();
+        }
       }
     }
     const nextHistoryKey = `${status.history_count}:${status.state}:${status.round_number}`;
@@ -402,6 +460,13 @@ byId("round-form").addEventListener("input", () => { draftDirty = true; });
 byId("round-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void playlistAction("save");
+});
+byId("round-export").addEventListener("click", () => void transferBackup());
+byId("round-import").addEventListener("click", () => backupInput.click());
+backupInput.addEventListener("change", () => {
+  const [file] = backupInput.files;
+  backupInput.value = "";
+  if (file) void transferBackup(file);
 });
 byId("audio-panel").addEventListener("toggle", () => {
   if (byId("audio-panel").open) void refreshAudio();

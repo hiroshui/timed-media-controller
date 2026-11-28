@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -11,6 +12,7 @@ from .controller import Conflict
 from .media import MediaError
 
 MAX_PLAYLISTS = 12
+PlaylistSlot = Annotated[int, Field(ge=1, le=MAX_PLAYLISTS)]
 
 
 def spotify_id(value: str, kind: str) -> str:
@@ -51,6 +53,13 @@ class Playlist(BaseModel):
         return f"spotify:{kind}:{spotify_id(value, kind)}"
 
 
+class PlaylistBackup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, le=1, strict=True)
+    playlists: dict[PlaylistSlot, Playlist] = Field(max_length=MAX_PLAYLISTS)
+
+
 class PlaylistStore:
     def __init__(self, path: Path | None = None):
         self.path = path
@@ -77,6 +86,9 @@ class PlaylistStore:
             next_entries.pop(slot, None)
         else:
             next_entries[slot] = playlist
+        self.replace(next_entries)
+
+    def replace(self, next_entries: dict[int, Playlist]) -> None:
         if self.path:
             pending = None
             try:
