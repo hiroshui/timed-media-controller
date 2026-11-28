@@ -2,7 +2,7 @@
 
 const viewerElement = (id) => document.getElementById(`viewer-${id}`);
 let viewerToken = "";
-let loading = false;
+let viewerRequest = null;
 let needsPin = false;
 let credits;
 let creditsFrame = 0;
@@ -20,17 +20,16 @@ function renderViewer(status) {
   const confirmed = status.bingo_confirmed || status.triple_bingo_confirmed;
   viewerElement("state").textContent = confirmed ? "Bingo bestätigt" : stateLabels[status.state];
   viewerElement("login").hidden = true;
-  viewerElement("welcome").hidden = true;
+  const welcome = status.credits ? null : status.welcome;
+  viewerElement("welcome").hidden = !welcome;
   if (status.credits) {
     renderCredits(status);
     return;
   }
   clearCredits();
-  if (status.welcome) {
-    const welcome = status.welcome;
+  if (welcome) {
     viewerElement("display").hidden = true;
     viewerElement("welcome-guest").textContent = welcome.guests[Math.floor(welcome.elapsed / welcome.seconds_per_guest)];
-    viewerElement("welcome").hidden = false;
     return;
   }
   viewerElement("time").textContent = `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder}`;
@@ -104,14 +103,15 @@ function scrollCredits(now) {
 }
 
 function refreshViewer() {
-  if (loading || needsPin) return;
-  loading = true;
+  if (viewerRequest || needsPin) return;
   const request = new XMLHttpRequest();
+  viewerRequest = request;
   request.open("GET", "/api/viewer");
   request.timeout = 5000;
   if (viewerToken) request.setRequestHeader("Authorization", `Bearer ${viewerToken}`);
   request.onloadend = () => {
-    loading = false;
+    if (viewerRequest !== request) return;
+    viewerRequest = null;
     if (request.status === 200) {
       renderViewer(JSON.parse(request.responseText));
       return;
@@ -129,6 +129,14 @@ function refreshViewer() {
     }
   };
   request.send();
+}
+
+function reconnectViewer() {
+  if (document.hidden || needsPin) return;
+  const staleRequest = viewerRequest;
+  viewerRequest = null;
+  if (staleRequest) staleRequest.abort();
+  refreshViewer();
 }
 
 viewerElement("login").addEventListener("submit", (event) => {
@@ -162,8 +170,7 @@ viewerElement("login").addEventListener("submit", (event) => {
   request.send(JSON.stringify({ pin }));
 });
 setInterval(refreshViewer, 650);
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) refreshViewer();
-});
-window.addEventListener("pageshow", refreshViewer);
+document.addEventListener("visibilitychange", reconnectViewer);
+window.addEventListener("pageshow", reconnectViewer);
+window.addEventListener("online", reconnectViewer);
 refreshViewer();
