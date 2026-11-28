@@ -13,6 +13,8 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 
 Select a saved playlist to edit its song length, gap, and start position. **Apply settings** saves those values to that slot and applies them live when it is the active round. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
+With a saved slot selected, **Start selected playlist** starts that slot with its timing. For a session previously started from the current Spotify context without a saved slot, **Apply to current playback** uses the displayed timings in that session.
+
 **Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
 
 **Estimated playlist** appears under the countdown in the dashboard and TV viewer when the current round has a song total. It uses the current playlist's song count, excerpt duration, and gaps between songs. The dashboard can preview the selected playlist while playback is stopped. Extra pauses and full-song overrides add time beyond the estimate.

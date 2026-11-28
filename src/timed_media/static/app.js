@@ -202,6 +202,8 @@ function renderSettings() {
   setText("settings-title", slot ? `Settings · ${plan.name}` : "Session settings");
   byId("settings").disabled = commandPending;
   byId("settings-apply").disabled = !settingsDirty || commandPending;
+  byId("settings-apply-current").hidden = !slot || !status || status.round_slot != null
+    || !["playing", "paused", "gap"].includes(status.state);
   const config = slot ? plan.settings : status?.config;
   if (!config) return;
   const nextConfigKey = JSON.stringify(config);
@@ -250,6 +252,7 @@ function renderPlaylistButtons() {
   const canSwitch = status && "song_total" in status && status.state !== "transitioning"
     && status.round_slot !== Number(roundSlot.value);
   roundSlot.disabled = commandPending;
+  setText("start", saved?.settings ? "Start selected playlist" : "Start session");
   byId("round-total-field").hidden = !status || !("song_total" in status);
   byId("round-total-save").disabled = !saved || !totalDirty || commandPending || backupPending;
   byId("round-start").disabled = !saved?.first_track || (active && !canSwitch) || commandPending;
@@ -272,7 +275,7 @@ function renderPlaylistButtons() {
 }
 
 function renderPlaylists() {
-  const selected = roundSlot.value || "1";
+  const selected = roundSlot.value || String(status?.round_slot ?? 1);
   const options = [];
   for (let slot = 1; slot <= 12; slot += 1) {
     const option = document.createElement("option");
@@ -412,24 +415,24 @@ async function saveSelectedTiming(slot, plan, settings) {
   settingsDirty = false;
 }
 
-async function applySettings(event) {
+async function applySettings(event, applyToPlayback = false) {
   event.preventDefault();
-  if (commandPending || !settingsDirty) return;
+  if (commandPending || (!settingsDirty && !applyToPlayback)) return;
   try {
     const config = currentConfig();
     commandPending = true;
     render(status);
     const slot = roundSlot.value;
     const plan = playlists[slot];
-    if (plan?.settings) {
+    if (plan?.settings && !applyToPlayback) {
       await saveSelectedTiming(slot, plan, config);
       settingsFeedback(`Settings saved for ${plan.name}.`);
       return;
     }
     const next = await api("/api/config", "PUT", config);
-    settingsDirty = false;
+    if (!applyToPlayback) settingsDirty = false;
     render(next);
-    settingsFeedback("Settings applied.");
+    settingsFeedback(applyToPlayback ? "Timing applied to the current playback." : "Settings applied.");
   } catch (error) {
     settingsFeedback(error.message);
   } finally {
@@ -633,6 +636,12 @@ async function refresh() {
 for (const button of buttons) {
   button.addEventListener("click", async (event) => {
     if (commandPending) return;
+    const selected = playlists[roundSlot.value];
+    if (button.id === "start" && selected?.settings) {
+      await playlistAction(selected.first_track ? "start" : "use-current");
+      if (event.detail === 0 && button.hidden) byId("pause").focus();
+      return;
+    }
     const confirmingBingo = button.id === "bingo" && status && "bingo_confirmed" in status
       && status.state === "paused" && status.pause_reason === "bingo";
     if (confirmingBingo && !window.confirm(
@@ -649,7 +658,7 @@ for (const button of buttons) {
     const viaKeyboard = event.detail === 0;
     buttons.forEach((control) => { control.disabled = true; });
     try {
-      const manualStart = button.id === "start" && !playlists[roundSlot.value]?.settings;
+      const manualStart = button.id === "start";
       const body = confirmingBingo ? { round_number: status.round_number, song_number: status.song_number }
         : manualStart ? currentConfig() : undefined;
       const next = await api(path, "POST", body);
@@ -678,7 +687,8 @@ byId("settings-form").addEventListener("input", () => {
   byId("settings-apply").disabled = false;
   settingsFeedback("");
 });
-byId("settings-form").addEventListener("submit", applySettings);
+byId("settings-form").addEventListener("submit", (event) => void applySettings(event));
+byId("settings-apply-current").addEventListener("click", (event) => void applySettings(event, true));
 byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
 byId("event-form").addEventListener("input", () => {
   eventDirty = true;
