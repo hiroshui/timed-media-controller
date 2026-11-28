@@ -14,9 +14,10 @@
       <p id="viewer-state" role="status">Connecting…</p>
     </header>
     <form id="viewer-login" hidden>
-      <label for="viewer-token">Enter the TV viewer token from the Mac</label>
+      <label for="viewer-pin">Enter the six-digit TV viewer PIN shown in the Mac terminal</label>
       <div>
-        <input id="viewer-token" type="password" autocomplete="off" required>
+        <input id="viewer-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               autocomplete="off" required>
         <button type="submit">Open TV view</button>
       </div>
     </form>

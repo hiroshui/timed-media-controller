@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager, suppress
 from ipaddress import ip_address, ip_network
 from pathlib import Path
@@ -9,9 +10,10 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, Path as RoutePath, Request, Response
+from fastapi import FastAPI, HTTPException, Path as RoutePath, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -27,6 +29,19 @@ STATIC = Path(__file__).with_name("static")
 LAN_NETWORKS = tuple(ip_network(block) for block in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 ))
+LoginRole = Literal["host", "viewer"]
+LOGIN_PATHS = {"/api/auth/host", "/api/auth/viewer"}
+PIN_ATTEMPTS = 5
+PIN_WINDOW_SECONDS = 60
+
+
+class PinLogin(BaseModel):
+    pin: str = Field(pattern=r"^[0-9]{6}$", min_length=6, max_length=6, strict=True)
+
+
+class LoginSession(BaseModel):
+    token: str
+
 
 class AudioSelection(BaseModel):
     device: int = Field(ge=1, le=2**32 - 1, strict=True)
@@ -63,10 +78,12 @@ def create_app(
     playlists: PlaylistStore | None = None,
     seed_dir: Path | None = None,
     viewer_token: str | None = None,
+    pins: dict[LoginRole, str] | None = None,
 ) -> FastAPI:
     store = playlists if playlists is not None else PlaylistStore()
     audio_lock = asyncio.Lock()
     audio: MacAudio | MockAudio | None = MockAudio() if mock else None
+    failed_attempts: dict[LoginRole, deque[float]] = {"host": deque(), "viewer": deque()}
 
     def audio_backend() -> MacAudio | MockAudio:
         nonlocal audio
@@ -101,13 +118,16 @@ def create_app(
             return JSONResponse({"detail": "This address cannot access the controller."}, 403)
         if request.url.path.startswith("/api/"):
             authorization = request.headers.getlist("authorization")
-            required = (viewer_token or token) if request.url.path == "/api/viewer" else token
+            is_login = request.method == "POST" and request.url.path in LOGIN_PATHS
+            required = None if is_login else (
+                (viewer_token or token) if request.url.path == "/api/viewer" else token
+            )
             if required is not None and (
                 len(authorization) != 1 or not secrets.compare_digest(
                     authorization[0].encode("utf-8"), f"Bearer {required}".encode("ascii")
                 )
             ):
-                return JSONResponse({"detail": "Enter the access token printed on the Mac."}, 401)
+                return JSONResponse({"detail": "Enter the six-digit PIN shown on the Mac."}, 401)
             if request.method not in {"GET", "HEAD"} and request.headers.getlist(
                 "x-timed-media-control"
             ) != ["1"]:
@@ -132,6 +152,27 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/api/auth/{role}")
+    async def login(role: LoginRole, credentials: PinLogin) -> LoginSession:
+        role_token = token if role == "host" else viewer_token
+        if pins is None or role not in pins or role_token is None:
+            raise HTTPException(404, "PIN sign-in is unavailable.")
+
+        attempts = failed_attempts[role]
+        now = time.monotonic()
+        while attempts and now - attempts[0] >= PIN_WINDOW_SECONDS:
+            attempts.popleft()
+        if len(attempts) >= PIN_ATTEMPTS:
+            retry_after = max(1, int(attempts[0] + PIN_WINDOW_SECONDS - now + 0.999))
+            raise HTTPException(
+                429, f"Too many incorrect PIN attempts. Try again in {retry_after} seconds.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        if not secrets.compare_digest(credentials.pin, pins[role]):
+            attempts.append(now)
+            raise HTTPException(401, "Incorrect PIN. Check the six digits shown on the Mac.")
+        return LoginSession(token=role_token)
 
     @app.get("/api/status")
     async def status() -> Status:
@@ -258,7 +299,7 @@ def create_app(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mock", action="store_true", help="Use demo tracks")
-    parser.add_argument("--lan", action="store_true", help="Enable token-protected access on trusted Wi-Fi")
+    parser.add_argument("--lan", action="store_true", help="Enable PIN-protected access on trusted Wi-Fi")
     parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765)
     args = parser.parse_args()
     if not args.mock and sys.platform != "darwin":
@@ -279,15 +320,19 @@ def main() -> int:
     if args.port == 80:
         hosts.update(addresses | {"127.0.0.1", "localhost"})
     token = secrets.token_urlsafe(32) if args.lan else None
-    viewer_token = secrets.token_urlsafe(12) if args.lan else None
+    viewer_token = secrets.token_urlsafe(32) if args.lan else None
+    pins: dict[LoginRole, str] | None = None
     print(f"Open http://127.0.0.1:{args.port}", flush=True)
-    if token:
+    if args.lan:
+        host_pin = secrets.randbelow(1_000_000)
+        viewer_pin = (host_pin + 1 + secrets.randbelow(999_999)) % 1_000_000
+        pins = {"host": f"{host_pin:06d}", "viewer": f"{viewer_pin:06d}"}
         print("Trusted local network only. Open one of these URLs on the phone:", flush=True)
         for address in sorted(addresses):
             print(f"  http://{address}:{args.port}", flush=True)
             print(f"  TV: http://{address}:{args.port}/viewer", flush=True)
-        print(f"Access token (enter in browser): {token}", flush=True)
-        print(f"TV viewer token (read-only): {viewer_token}", flush=True)
+        print(f"Host PIN (Mac and phone): {pins['host']}", flush=True)
+        print(f"TV viewer PIN (read-only): {pins['viewer']}", flush=True)
     media = MockMediaBackend() if args.mock else SpotifyAppleScriptBackend()
     data = Path.home() / "Library" / "Application Support" / "Timed Media Controller"
     try:
@@ -298,7 +343,7 @@ def main() -> int:
     uvicorn.run(
         create_app(
             Controller(media), hosts, token, args.mock, playlists,
-            Path.cwd() / "playlists", viewer_token=viewer_token,
+            Path.cwd() / "playlists", viewer_token=viewer_token, pins=pins,
         ),
         host="0.0.0.0" if args.lan else "127.0.0.1",
         port=args.port, access_log=False, proxy_headers=False, workers=1,

@@ -15,9 +15,10 @@
     </header>
 
     <form id="login" class="panel" hidden>
-      <label for="token">Enter the access token shown on the Mac</label>
+      <label for="host-pin">Enter the six-digit Host PIN shown in the Mac terminal</label>
       <div class="form-row">
-        <input id="token" type="password" autocomplete="off" required>
+        <input id="host-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               autocomplete="off" required>
         <button type="submit">Connect</button>
       </div>
     </form>

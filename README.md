@@ -53,13 +53,13 @@ Create a `playlists/` directory in the repository and drop one or more exported 
 
 ## Phone remote
 
-Run `./start.sh --lan` on the Mac and keep that terminal open. Join the same Wi-Fi from Safari or Chrome, open the private IPv4 URL printed by the app, and enter the access token printed separately underneath. In LAN mode the Mac browser also asks for the token. Tokens expire when the server restarts. If the Mac switches networks, restart the server to pick up the current addresses.
+Run `./start.sh --lan` on the Mac and keep that terminal open. Join the same Wi-Fi from Safari or Chrome, open the private IPv4 URL printed by the app, and enter the six-digit **Host PIN**. Use the same PIN on the Mac. Your browser stays signed in when you reload the tab. Restarting the server generates new PINs and ends existing sign-ins. If the Mac switches networks, restart the server to pick up the current addresses.
 
-Use LAN mode only on a trusted local network. It uses plain HTTP, so people who can observe that network can read the token and session data. Keep the token private and use loopback mode for public or guest Wi-Fi. Keep the server off the public internet, including router port forwarding, tunnels, and public proxies. Audience mode is a visual setting. Anyone with the LAN token can see the track and control the session.
+Use LAN mode only on a trusted local network. It uses plain HTTP, so people who can observe that network can read the PIN and session data. Keep the Host PIN private and use loopback mode for public or guest Wi-Fi. Keep the server off the public internet, including router port forwarding, tunnels, and public proxies. Audience mode is a visual setting. Anyone who signs in with the Host PIN can see the track and control the session.
 
 ### TV viewer
 
-Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate **TV viewer token** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
+Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
 ### Pick a speaker
 
@@ -89,7 +89,7 @@ Type a key followed by Return. **p** pauses, **r** resumes, **b** pauses for bin
 
 The UI reads `GET /api/status` for the session state, player status, track, position, both countdowns, song number, configuration, and errors. `GET /api/history` returns all played entries in order. `GET /health` checks the HTTP process, and `GET /api/config` returns the current settings.
 
-Send `X-Timed-Media-Control: 1` with mutations and add `Authorization: Bearer <token>` to all API requests in LAN mode. Set defaults with `PUT /api/config` or pass the same JSON to `POST /api/session/start` to apply settings and start atomically. Accepted fields are `duration` (1–3600 seconds), `gap` (0–300 seconds), `start_mode` (`beginning`, `continue`, or `offset`), and `offset` (0–86400 seconds).
+In LAN mode, send the PIN as a JSON string in the `pin` field to `POST /api/auth/host` or `POST /api/auth/viewer` and use the returned session token as `Authorization: Bearer <token>` for subsequent API requests. Send `X-Timed-Media-Control: 1` with mutations, including sign-in. Set defaults with `PUT /api/config` or pass the same JSON to `POST /api/session/start` to apply settings and start atomically. Accepted fields are `duration` (1–3600 seconds), `gap` (0–300 seconds), `start_mode` (`beginning`, `continue`, or `offset`), and `offset` (0–86400 seconds).
 
 Other POST actions are `/api/session/{pause,resume,stop}`, `/api/playback/{next,previous,restart}`, `/api/bingo`, and `/api/history/clear`. Conflicting actions return HTTP 409, validation errors return 422, and media errors return 503.
 

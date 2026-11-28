@@ -3,7 +3,7 @@
 const viewerElement = (id) => document.getElementById(`viewer-${id}`);
 let viewerToken = "";
 let loading = false;
-let needsToken = false;
+let needsPin = false;
 try { viewerToken = sessionStorage.getItem("timed-media-viewer-token") || ""; } catch {}
 
 function renderViewer(status) {
@@ -25,7 +25,7 @@ function renderViewer(status) {
 }
 
 function refreshViewer() {
-  if (loading || needsToken) return;
+  if (loading || needsPin) return;
   loading = true;
   const request = new XMLHttpRequest();
   request.open("GET", "/api/viewer");
@@ -39,9 +39,9 @@ function refreshViewer() {
     }
     viewerElement("display").hidden = true;
     if (request.status === 401) {
-      needsToken = true;
+      needsPin = true;
       viewerElement("login").hidden = false;
-      viewerElement("state").textContent = "TV viewer token required";
+      viewerElement("state").textContent = "TV viewer PIN required";
     } else {
       viewerElement("state").textContent = "Waiting for connection";
     }
@@ -51,11 +51,33 @@ function refreshViewer() {
 
 viewerElement("login").addEventListener("submit", (event) => {
   event.preventDefault();
-  viewerToken = viewerElement("token").value.trim();
-  viewerElement("token").value = "";
-  try { sessionStorage.setItem("timed-media-viewer-token", viewerToken); } catch {}
-  needsToken = false;
-  refreshViewer();
+  const submit = event.currentTarget.querySelector("button");
+  if (submit.disabled) return;
+  const input = viewerElement("pin");
+  const pin = input.value;
+  input.value = "";
+  submit.disabled = true;
+  const request = new XMLHttpRequest();
+  request.open("POST", "/api/auth/viewer");
+  request.setRequestHeader("Content-Type", "application/json");
+  request.setRequestHeader("X-Timed-Media-Control", "1");
+  request.timeout = 5000;
+  request.onloadend = () => {
+    submit.disabled = false;
+    let result;
+    try { result = JSON.parse(request.responseText); } catch {}
+    if (request.status === 200 && result && result.token) {
+      viewerToken = result.token;
+      try { sessionStorage.setItem("timed-media-viewer-token", viewerToken); } catch {}
+      needsPin = false;
+      refreshViewer();
+      return;
+    }
+    viewerElement("state").textContent = (result && typeof result.detail === "string" && result.detail)
+      || "Could not sign in. Check the TV viewer PIN and try again.";
+    input.focus();
+  };
+  request.send(JSON.stringify({ pin }));
 });
 setInterval(refreshViewer, 650);
 refreshViewer();

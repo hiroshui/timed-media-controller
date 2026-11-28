@@ -298,3 +298,50 @@ def test_startup_seeds_fill_empty_slots_once_and_preserve_local_changes(tmp_path
     (seeds / "04-new.json").write_text(json.dumps(legacy | {"slot": 9, "name": "New"}))
     new_store.load_seeds(seeds)
     assert new_store.entries[9].name == "New"
+
+
+def test_six_digit_pin_sign_in_keeps_lan_roles_separate():
+    host = "192.168.1.10:8765"
+    app = create_app(
+        Controller(MockMediaBackend()), {host}, token="host-session", viewer_token="viewer-session",
+        mock=True, pins={"host": "001234", "viewer": "567890"},
+    )
+    with TestClient(app, base_url=f"http://{host}", client=("192.168.1.11", 50000)) as client:
+        assert client.post("/api/auth/host", json={"pin": "001234"}).status_code == 403
+        assert client.post(
+            "/api/auth/host", json={"pin": "001234"}, headers=CONTROL | {"Origin": "http://evil.invalid"},
+        ).status_code == 403
+        assert client.post("/api/auth/host", json={"pin": 1234}, headers=CONTROL).status_code == 422
+        assert client.post("/api/auth/host", json={"pin": "567890"}, headers=CONTROL).status_code == 401
+        host_login = client.post("/api/auth/host", json={"pin": "001234"}, headers=CONTROL).raise_for_status()
+        tv_login = client.post("/api/auth/viewer", json={"pin": "567890"}, headers=CONTROL).raise_for_status()
+        assert host_login.headers["Cache-Control"] == "no-store"
+        control = {"Authorization": f"Bearer {host_login.json()['token']}"} | CONTROL
+        viewer = {"Authorization": f"Bearer {tv_login.json()['token']}"}
+        assert client.get("/api/status", headers=control).status_code == 200
+        assert client.get("/api/viewer", headers=viewer).status_code == 200
+        assert client.post("/api/session/start", headers=viewer | CONTROL).status_code == 401
+
+
+def test_pin_attempt_limit_is_shared_across_ips_and_expires(monkeypatch):
+    from types import SimpleNamespace
+
+    import timed_media.app as module
+
+    clocks = [100.0]
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clocks[0]))
+    host = "192.168.1.10:8765"
+    app = create_app(
+        Controller(MockMediaBackend()), {host}, token="host-session", viewer_token="viewer-session",
+        mock=True, pins={"host": "001234", "viewer": "567890"},
+    )
+    with TestClient(app, base_url=f"http://{host}", client=("192.168.1.11", 50000)) as client:
+        for _ in range(5):
+            assert client.post("/api/auth/host", json={"pin": "000000"}, headers=CONTROL).status_code == 401
+        other = TestClient(app, base_url=f"http://{host}", client=("192.168.1.12", 50000))
+        blocked = other.post("/api/auth/host", json={"pin": "001234"}, headers=CONTROL)
+        assert blocked.status_code == 429
+        assert blocked.headers["Retry-After"] == "60"
+        assert other.post("/api/auth/viewer", json={"pin": "567890"}, headers=CONTROL).status_code == 200
+        clocks[0] += 60
+        assert other.post("/api/auth/host", json={"pin": "001234"}, headers=CONTROL).status_code == 200

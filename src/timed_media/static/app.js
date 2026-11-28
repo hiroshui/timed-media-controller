@@ -14,7 +14,7 @@ let configKey = "";
 let settingsDirty = false;
 let requestPending = false;
 let commandPending = false;
-let waitingForToken = false;
+let waitingForPin = false;
 let commandError = "";
 let connectionError = "";
 let revealKey = "";
@@ -49,12 +49,13 @@ async function api(path, method = "GET", data) {
     signal: AbortSignal.timeout(25000),
   });
   if (response.status === 401) {
-    waitingForToken = true;
+    waitingForPin = true;
     byId("login").hidden = false;
     byId("dashboard").hidden = true;
-    setText("connection", "Access token required");
+    setText("connection", "Host PIN required");
     delete byId("connection").dataset.ready;
-    throw new Error("Enter the access token shown on the Mac.");
+    const problem = await response.json().catch(() => ({}));
+    throw new Error(problem.detail || "Enter the six-digit PIN shown on the Mac.");
   }
   if (response.status === 204) return;
   const result = await response.json();
@@ -456,7 +457,7 @@ async function refreshAudio(selectDevice = false) {
 }
 
 async function refresh() {
-  if (requestPending || commandPending || waitingForToken) return;
+  if (requestPending || commandPending || waitingForPin) return;
   requestPending = true;
   try {
     const value = await api("/api/status");
@@ -488,7 +489,7 @@ async function refresh() {
       historyKey = nextHistoryKey;
     }
   } catch (error) {
-    if (!waitingForToken) {
+    if (!waitingForPin) {
       setText("connection", "Browser disconnected");
       delete byId("connection").dataset.ready;
     }
@@ -569,13 +570,27 @@ for (const [id, action] of Object.entries({
 })) {
   byId(id).addEventListener("click", () => void playlistAction(action));
 }
-byId("login").addEventListener("submit", (event) => {
+byId("login").addEventListener("submit", async (event) => {
   event.preventDefault();
-  token = byId("token").value.trim();
-  byId("token").value = "";
-  try { sessionStorage.setItem("timed-media-token", token); } catch {}
-  waitingForToken = false;
-  void refresh();
+  const submit = event.currentTarget.querySelector("button");
+  if (submit.disabled) return;
+  const input = byId("host-pin");
+  const pin = input.value;
+  input.value = "";
+  submit.disabled = true;
+  try {
+    const session = await api("/api/auth/host", "POST", { pin });
+    token = session.token;
+    try { sessionStorage.setItem("timed-media-token", token); } catch {}
+    waitingForPin = false;
+    void refresh();
+  } catch (error) {
+    connectionError = error.message;
+    showError();
+    input.focus();
+  } finally {
+    submit.disabled = false;
+  }
 });
 byId("privacy").addEventListener("change", () => {
   revealKey = "";
