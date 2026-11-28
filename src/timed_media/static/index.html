@@ -57,6 +57,7 @@
           <button id="next" data-action="/api/playback/next">Next</button>
         </div>
         <button id="bingo" class="bingo" data-action="/api/bingo">BINGO<span>Pause for verification</span></button>
+        <button id="bingo-confirm-triple" type="button" class="bingo" hidden>Confirm triple bingo</button>
         <div class="round-actions viewer-controls">
           <button id="viewer-reveal" type="button" class="quiet" disabled>Reveal on TV</button>
           <a href="/viewer" target="_blank" rel="noopener">Open TV view</a>
@@ -148,7 +149,11 @@
                 <option>One line</option><option>Two lines</option><option>Three lines</option><option>Four corners</option>
                 <option>Full card</option><option>Host's choice</option>
               </select>
-              <label class="check-label"><input id="round-shuffle" type="checkbox"> Shuffle after the first song</label>
+              <div id="round-total-field" hidden>
+                <label class="field-label" for="round-total">Total songs (optional)</label>
+                <input id="round-total" type="number" inputmode="numeric" min="1" max="10000" step="1">
+              </div>
+              <p class="field-help">The first song starts the round. Spotify shuffles the remaining songs.</p>
               <div class="round-actions">
                 <button id="round-save" type="submit">Save playlist</button>
                 <button id="round-delete" type="button" class="quiet" disabled>Delete playlist</button>

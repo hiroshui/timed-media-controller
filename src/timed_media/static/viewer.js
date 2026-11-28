@@ -4,6 +4,8 @@ const viewerElement = (id) => document.getElementById(`viewer-${id}`);
 let viewerToken = "";
 let loading = false;
 let needsPin = false;
+let credits;
+let creditsFrame = 0;
 try { viewerToken = sessionStorage.getItem("timed-media-viewer-token") || ""; } catch {}
 
 function renderViewer(status) {
@@ -13,15 +15,74 @@ function renderViewer(status) {
   };
   const seconds = Math.ceil(status.remaining);
   const remainder = seconds % 60;
-  viewerElement("state").textContent = stateLabels[status.state];
+  viewerElement("state").textContent = status.triple_bingo_confirmed ? "Triple bingo confirmed" : stateLabels[status.state];
+  viewerElement("login").hidden = true;
+  if (status.credits) {
+    renderCredits(status);
+    return;
+  }
+  clearCredits();
   viewerElement("time").textContent = `${Math.floor(seconds / 60)}:${remainder < 10 ? "0" : ""}${remainder}`;
   viewerElement("time-label").textContent = status.in_gap ? "Next song in" : "Song time remaining";
-  const round = status.song_number ? `Round ${status.round_number} · Song ${status.song_number}` : "Waiting for the host";
+  let round = "Waiting for the host";
+  if (status.song_number) {
+    round = `Round ${status.round_number} · Song ${status.song_number}`;
+    if (status.song_total) {
+      round += status.song_number <= status.song_total ? ` of ${status.song_total}` : ` · ${status.song_total} planned`;
+    }
+  }
   viewerElement("round").textContent = status.winning_pattern ? `${round} · ${status.winning_pattern}` : round;
-  viewerElement("title").textContent = status.title || (status.song_number ? "Song hidden" : "Music bingo");
+  viewerElement("title").textContent = status.triple_bingo_confirmed ? "Round complete"
+    : status.title || (status.song_number ? "Song hidden" : "Music bingo");
   viewerElement("artist").textContent = status.artist || "";
   viewerElement("login").hidden = true;
   viewerElement("display").hidden = false;
+}
+
+function clearCredits() {
+  if (!credits) return;
+  credits = null;
+  cancelAnimationFrame(creditsFrame);
+  creditsFrame = 0;
+  const list = viewerElement("credits-list");
+  list.textContent = "";
+  viewerElement("credits").hidden = true;
+}
+
+function renderCredits(status) {
+  const current = status.credits;
+  const list = viewerElement("credits-list");
+  if (!credits || credits.round !== status.round_number) {
+    list.textContent = "";
+    for (const song of current.songs) {
+      const item = document.createElement("li");
+      const title = document.createElement("strong");
+      const artist = document.createElement("span");
+      title.textContent = `${song.number}. ${song.title}`;
+      artist.textContent = song.artist;
+      item.appendChild(title);
+      item.appendChild(artist);
+      list.appendChild(item);
+    }
+    viewerElement("credits-round").textContent = `Round ${status.round_number} · Played songs`;
+    viewerElement("display").hidden = true;
+    viewerElement("credits").hidden = false;
+  }
+  credits = {
+    round: status.round_number, elapsed: current.elapsed, seconds: current.seconds_per_song,
+    received: performance.now(),
+  };
+  if (!creditsFrame) creditsFrame = requestAnimationFrame(scrollCredits);
+}
+
+function scrollCredits(now) {
+  creditsFrame = 0;
+  if (!credits) return;
+  const elapsed = credits.elapsed + (now - credits.received) / 1000;
+  const row = viewerElement("credits-list").firstElementChild;
+  if (!row) return;
+  viewerElement("credits-scroll").scrollTop = row.offsetHeight * elapsed / credits.seconds;
+  creditsFrame = requestAnimationFrame(scrollCredits);
 }
 
 function refreshViewer() {
@@ -38,6 +99,7 @@ function refreshViewer() {
       return;
     }
     viewerElement("display").hidden = true;
+    clearCredits();
     if (request.status === 401) {
       needsPin = true;
       viewerElement("login").hidden = false;

@@ -163,6 +163,7 @@ def test_playlist_backup_round_trip_preserves_active_round_and_disk(tmp_path):
         plan = {
             "name": "Dreifach-Bingo 🎵", "playlist": "spotify:playlist:" + "A" * 22,
             "first_track": "spotify:track:" + "B" * 22, "pattern": "Three lines", "shuffle": True,
+            "song_total": 25,
         }
         client.put("/api/playlists/5", json=plan, headers=CONTROL).raise_for_status()
         saved = client.get("/api/playlists/export").json()
@@ -345,3 +346,70 @@ def test_pin_attempt_limit_is_shared_across_ips_and_expires(monkeypatch):
         assert other.post("/api/auth/viewer", json={"pin": "567890"}, headers=CONTROL).status_code == 200
         clocks[0] += 60
         assert other.post("/api/auth/host", json={"pin": "001234"}, headers=CONTROL).status_code == 200
+
+
+def test_host_can_switch_saved_playlists_from_paused_round_with_total_and_shuffle():
+    controller, client = setup()
+    first = {"name": "Round A", "playlist": "spotify:playlist:" + "A" * 22,
+             "first_track": "spotify:track:" + "B" * 22, "song_total": 12, "shuffle": False}
+    second = first | {"name": "Round B", "playlist": "spotify:playlist:" + "C" * 22, "song_total": 26}
+    with client:
+        saved = client.put("/api/playlists/1", json=first, headers=CONTROL).raise_for_status().json()
+        assert saved["shuffle"] is True
+        client.put("/api/playlists/2", json=second, headers=CONTROL).raise_for_status()
+        started = client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status().json()
+        assert (started["song_number"], started["song_total"]) == (1, 12)
+        assert controller.media.shuffle
+        client.post("/api/session/pause", headers=CONTROL).raise_for_status()
+        switch = {"expected_round": 1, "config": {"duration": 15},
+                  "playlist": second["playlist"], "first_track": second["first_track"]}
+        same = switch | {"playlist": first["playlist"]}
+        assert client.post("/api/playlists/1/switch", json=same, headers=CONTROL).status_code == 409
+        controller.media.shuffle = False
+        assert client.post(
+            "/api/playlists/2/switch", json=switch | {"expected_round": 2}, headers=CONTROL,
+        ).status_code == 409
+        assert client.get("/api/status").json()["state"] == "paused"
+        switched = client.post("/api/playlists/2/switch", json=switch, headers=CONTROL).raise_for_status().json()
+        assert (switched["round_number"], switched["song_number"], switched["song_total"]) == (2, 1, 26)
+        assert switched["state"] == "playing" and controller.media.shuffle
+        assert client.get("/api/viewer").json()["song_total"] == 26
+        assert [entry["outcome"] for entry in client.get("/api/history").json()] == ["stopped", "playing"]
+
+
+def test_triple_bingo_credits_stop_round_and_expire_without_repeating():
+    clock = [0.0]
+    controller = Controller(MockMediaBackend(clock=lambda: clock[0]), clock=lambda: clock[0])
+    host = "127.0.0.1:8765"
+    app = create_app(controller, {host}, mock=True)
+    plan = {"name": "Triple", "playlist": "spotify:playlist:" + "A" * 22,
+            "first_track": "spotify:track:" + "B" * 22, "pattern": "Three lines"}
+    confirm = {"round_number": 1, "song_number": 2}
+    with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
+        client.put("/api/playlists/1", json=plan, headers=CONTROL).raise_for_status()
+        client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
+        clock[0] = 4
+        client.post("/api/playback/next", headers=CONTROL).raise_for_status()
+        clock[0] = 7
+        assert client.post("/api/bingo/confirm-triple", json=confirm, headers=CONTROL).status_code == 409
+        assert client.get("/api/viewer").json()["credits"] is None
+        client.post("/api/bingo", headers=CONTROL).raise_for_status()
+        assert client.post(
+            "/api/bingo/confirm-triple", json=confirm | {"song_number": 1}, headers=CONTROL
+        ).status_code == 409
+        result = client.post("/api/bingo/confirm-triple", json=confirm, headers=CONTROL).raise_for_status().json()
+        assert result["state"] == "stopped" and result["player_state"] == "paused"
+        current = client.get("/api/viewer").json()
+        assert current["triple_bingo_confirmed"]
+        assert [(item["number"], item["title"]) for item in current["credits"]["songs"]] == [
+            (1, "Midnight Drive"), (2, "Open Window"),
+        ]
+        assert current["credits"]["seconds_per_song"] == 3
+        clock[0] += 4
+        assert client.get("/api/viewer").json()["credits"]["elapsed"] == 4
+        assert client.post("/api/bingo/confirm-triple", json=confirm, headers=CONTROL).status_code == 409
+        clock[0] += 2
+        finished = client.get("/api/viewer").json()
+        assert finished["credits"] is None and finished["triple_bingo_confirmed"]
+        client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
+        assert not client.get("/api/viewer").json()["triple_bingo_confirmed"]

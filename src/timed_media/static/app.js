@@ -145,7 +145,8 @@ function render(value) {
     setText("connection", player_available ? "Player connected" : "Player unavailable");
     byId("connection").dataset.ready = String(player_available);
   }
-  setText("song", song_number ? `Song ${song_number}` : status.round_name ? "Ready for song 1" : "No session");
+  const total = configSongTotal(status.song_total, song_number);
+  setText("song", song_number ? `Song ${song_number}${total}` : status.round_name ? "Ready for song 1" : "No session");
   byId("round-info").hidden = !status.round_name;
   setText("round-info", status.round_name
     ? `Round ${status.round_number} · ${status.round_name} · ${status.winning_pattern}` : "");
@@ -161,8 +162,13 @@ function render(value) {
     byId(id).disabled = !active || commandPending || state === "transitioning";
   }
   byId("clear").disabled = active || commandPending || status.history_count === 0;
-  byId("viewer-reveal").disabled = !song_number || commandPending || state === "transitioning";
+  byId("viewer-reveal").disabled = !song_number || commandPending || state === "transitioning"
+    || status.triple_bingo_confirmed;
   setText("viewer-reveal", status.viewer_revealed ? "Hide on TV" : "Reveal on TV");
+  const triple = byId("bingo-confirm-triple");
+  triple.hidden = !("triple_bingo_confirmed" in status) || state !== "paused" || status.pause_reason !== "bingo"
+    || status.winning_pattern?.toLowerCase() !== "three lines";
+  triple.disabled = commandPending;
   const nextConfigKey = JSON.stringify(config);
   if (!settingsDirty && nextConfigKey !== configKey) {
     configKey = nextConfigKey;
@@ -176,6 +182,11 @@ function render(value) {
   renderPlaylistButtons();
   showError();
   drawClock();
+}
+
+function configSongTotal(total, song) {
+  if (!total) return "";
+  return song <= total ? ` of ${total}` : ` · ${total} planned`;
 }
 
 function historyRow(entry, full) {
@@ -205,7 +216,11 @@ function historyRow(entry, full) {
 function renderPlaylistButtons() {
   const saved = playlists[roundSlot.value];
   const active = ["playing", "paused", "gap", "transitioning"].includes(status?.state);
-  byId("round-start").disabled = !saved?.first_track || active || commandPending;
+  const canSwitch = status && "song_total" in status && status.state !== "transitioning"
+    && status.round_slot !== Number(roundSlot.value);
+  byId("round-total-field").hidden = !status || !("song_total" in status);
+  byId("round-start").disabled = !saved?.first_track || (active && !canSwitch) || commandPending;
+  setText("round-start", active && canSwitch ? "Switch and start" : "Start from first song");
   byId("round-open").disabled = !saved || active || commandPending;
   byId("round-current").disabled = !saved || active || commandPending;
   byId("round-reset").disabled = !saved?.first_track || !status || commandPending || backupPending
@@ -214,7 +229,8 @@ function renderPlaylistButtons() {
   byId("round-save").disabled = commandPending || backupPending;
   byId("round-import").disabled = backupPending || commandPending;
   byId("round-export").disabled = backupPending || commandPending;
-  const help = active ? "Stop the current session before starting a playlist round."
+  const help = active ? (canSwitch && saved?.first_track ? "Start this playlist and keep the previous round in history."
+    : "Choose another playlist with a first-song link, or stop the current round.")
     : saved?.first_track ? "" : saved
     ? "Open the playlist on the Mac, or save its first song link for one-click starts."
     : "Add a playlist to this slot to prepare a round.";
@@ -239,7 +255,7 @@ function renderPlaylists() {
     byId("round-playlist").value = saved?.playlist || "";
     byId("round-first").value = saved?.first_track || "";
     byId("round-pattern").value = saved?.pattern || "One line";
-    byId("round-shuffle").checked = saved?.shuffle || false;
+    byId("round-total").value = saved?.song_total ?? "";
   }
   renderPlaylistButtons();
 }
@@ -271,6 +287,8 @@ async function playlistAction(action) {
   const saved = playlists[slot];
   let confirmation;
   const expectedRound = status?.round_number;
+  const switching = action === "start" && ["playing", "paused", "gap"].includes(status?.state);
+  if (switching && !window.confirm(`Switch to “${saved?.name}” and start a new round? The previous round stays in history.`)) return;
   if (action === "delete" || action === "reset") {
     if (!saved) return;
     confirmation = confirmPlaylistAction(action, slot, saved);
@@ -283,13 +301,16 @@ async function playlistAction(action) {
   buttons.forEach((button) => { button.disabled = true; });
   try {
     if (action === "save") {
-      playlists[slot] = await api(path, "PUT", {
+      const plan = {
         name: byId("round-name").value,
         playlist: byId("round-playlist").value,
         first_track: byId("round-first").value,
         pattern: byId("round-pattern").value,
-        shuffle: byId("round-shuffle").checked,
-      });
+        shuffle: true,
+      };
+      const total = byId("round-total");
+      if (!byId("round-total-field").hidden) plan.song_total = total.value ? total.valueAsNumber : null;
+      playlists[slot] = await api(path, "PUT", plan);
       draftDirty = false;
       renderPlaylists();
       byId("round-editor").open = false;
@@ -309,7 +330,10 @@ async function playlistAction(action) {
       await api(`${path}/open`, "POST");
       roundFeedback("Playlist sent to Spotify on the Mac. Select a song there, then choose Use current song.");
     } else {
-      const next = await api(`${path}/${action}`, "POST", currentConfig());
+      const config = currentConfig();
+      const next = switching ? await api(`${path}/switch`, "POST", {
+        expected_round: expectedRound, playlist: saved.playlist, first_track: saved.first_track, config,
+      }) : await api(`${path}/${action}`, "POST", config);
       settingsDirty = false;
       render(next);
       byId("round-editor").open = false;
@@ -359,6 +383,23 @@ async function toggleViewerReveal() {
     render(await api("/api/viewer/reveal", "POST", {
       reveal: !viewer_revealed, round_number, song_number,
     }));
+  } catch (error) {
+    commandError = error.message;
+  } finally {
+    commandPending = false;
+    render(status);
+    void refresh();
+  }
+}
+
+async function confirmTripleBingo() {
+  if (commandPending || !status || !window.confirm("Confirm triple bingo and show this round’s songs on TV?")) return;
+  commandPending = true;
+  commandError = "";
+  render(status);
+  try {
+    const { round_number, song_number } = status;
+    render(await api("/api/bingo/confirm-triple", "POST", { round_number, song_number }));
   } catch (error) {
     commandError = error.message;
   } finally {
@@ -539,6 +580,7 @@ byId("settings-form").addEventListener("input", () => {
 });
 byId("settings-form").addEventListener("submit", applySettings);
 byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
+byId("bingo-confirm-triple").addEventListener("click", confirmTripleBingo);
 roundSlot.addEventListener("change", () => {
   draftDirty = false;
   roundFeedback("");

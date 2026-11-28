@@ -42,7 +42,8 @@ class MediaBackend(Protocol):
 
 @runtime_checkable
 class PlaylistBackend(MediaBackend, Protocol):
-    async def cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> str: ...
+    async def enable_shuffle(self) -> None: ...
+    async def cue_playlist(self, playlist: str, first_track: str) -> str: ...
     async def show_playlist(self, playlist: str) -> None: ...
 
 
@@ -108,14 +109,16 @@ return playbackState & separator & trackID & separator & trackName & separator &
                 raise MediaError(detail or "Spotify AppleScript command failed.")
             return out.decode("utf-8", errors="replace").removesuffix("\n")
 
-    async def cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> str:
+    async def enable_shuffle(self) -> None:
+        await self._run("if not shuffling then set shuffling to true")
+
+    async def cue_playlist(self, playlist: str, first_track: str) -> str:
         if not re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{22}", playlist) or not re.fullmatch(
             r"spotify:track:[A-Za-z0-9]{22}", first_track,
         ):
             raise MediaError("Invalid Spotify playlist or track link.")
-        order = "true" if shuffle else "false"
         await self._run(
-            f'set shuffling to {order}\nset repeating to false\n'
+            'set shuffling to true\nset repeating to false\n'
             f'play track "{first_track}" in context "{playlist}"'
         )
         return first_track
@@ -203,6 +206,7 @@ class MockMediaBackend:
         self.index = 0
         self.position = 0.0
         self.state: PlayerState = "paused"
+        self.shuffle = False
         self.updated = clock()
 
     async def get_status(self) -> PlayerStatus:
@@ -245,7 +249,10 @@ class MockMediaBackend:
             raise MediaError("No track to seek.")
         self.position = min(status.track.duration, max(0.0, position))
 
-    async def cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> str:
+    async def enable_shuffle(self) -> None:
+        self.shuffle = True
+
+    async def cue_playlist(self, playlist: str, first_track: str) -> str:
         if not self.tracks:
             raise MediaError("No demo tracks are available.")
         self.index = 0

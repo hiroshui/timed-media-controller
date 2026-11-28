@@ -90,9 +90,10 @@ def test_manual_controls_are_serialized():
         await step(1)
         status = await c.command("restart")
         assert status.track.id == "2" and status.position == 0 and status.playback_remaining == 10
+        assert status.song_number == 2 and status.history_count == 2
         await step(1)
         assert (await c.command("previous")).track.id == "1"
-        assert [entry.outcome for entry in c.history] == ["skipped", "restarted", "skipped", "playing"]
+        assert [entry.outcome for entry in c.history] == ["skipped", "skipped", "playing"]
     asyncio.run(check())
 
 
@@ -305,4 +306,53 @@ def test_consecutive_identical_track_at_natural_end_still_advances():
         assert (await step(0.2)).state == State.GAP
         advanced = await step(3)
         assert (advanced.track.title, advanced.song_number) == ("Same song again", 2)
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("restarts_in_player", [False, True])
+def test_pause_resume_preserves_position_timer_and_song_number(monkeypatch, restarts_in_player):
+    async def check():
+        c, media, _, step, settings = scenario()
+        await c.command("start", settings)
+        assert media.shuffle
+        await step(4)
+        await c.command("pause")
+        await step(10)
+        native_play = media.play
+        native_seek = media.seek
+        calls = []
+
+        async def play():
+            calls.append("play")
+            if restarts_in_player:
+                await native_seek(0)
+            await native_play()
+
+        async def seek(position):
+            calls.append(("seek", position))
+            await native_seek(position)
+
+        monkeypatch.setattr(media, "play", play)
+        monkeypatch.setattr(media, "seek", seek)
+        resumed = await c.command("resume")
+        assert resumed.position == 4 and resumed.playback_remaining == 6
+        assert resumed.song_number == 1 and resumed.history_count == 1
+        assert calls == (["play", ("seek", 4)] if restarts_in_player else ["play"])
+        assert (await step(6)).state == State.GAP
+
+    asyncio.run(check())
+
+
+def test_restart_reuses_history_but_rebases_live_duration_on_new_excerpt():
+    async def check():
+        c, _, _, step, settings = scenario()
+        await c.command("start", settings)
+        await step(4)
+        await c.command("restart")
+        await step(2)
+        configured = await c.settings(Settings(duration=8))
+        assert configured.song_number == 1 and configured.history_count == 1
+        assert configured.playback_remaining == 6
+        assert c.history[0].played_seconds == 6
+
     asyncio.run(check())

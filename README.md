@@ -6,10 +6,10 @@ A local macOS controller for timed song excerpts and host-led listening sessions
 
 Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). Homebrew users can install uv with `brew install uv`. The checkout defaults to Python 3.13 through uv and supports Python 3.11 or newer. The first start may need internet to fetch Python and dependencies. Once installed, the controller can run offline subject to the media player's own connectivity.
 
-1. Open Spotify and select the Mac as the audio output. Start your playlist, choose shuffle in Spotify if desired, then pause. Disable repeat and autoplay beyond the playlist if you want it to end with the last song.
+1. Open Spotify and select the Mac as the audio output. Start your playlist, then pause. Timed Media Controller enables shuffle when it starts a round or advances a song. Disable repeat and autoplay beyond the playlist if you want it to end with the last song.
 2. Run `./start.sh` in the repository and open **http://127.0.0.1:8765**. If macOS asks for permission, allow the launching terminal to automate Spotify under **System Settings → Privacy & Security → Automation**.
 3. Pick song duration and gap, then select **Start session**. The default is 30 seconds per song and a 3-second gap. **Continue first song** uses the current position once, then subsequent songs begin at zero. A fixed offset is clamped to leave up to one second of the track available.
-4. Use **BINGO** to pause while checking a card. **Resume** continues the remaining song or gap. **Previous**, **Next**, and **Restart song** start playback with a fresh countdown. **Stop** cancels the running session and pauses the player. Stop the server with Ctrl+C when finished.
+4. Use **BINGO** to pause while checking a card. **Resume song** continues at the saved Spotify position with the remaining excerpt time. **Resume gap** continues a paused gap. **Restart song** plays the same title from zero with a fresh countdown and keeps its song number. **Previous** and **Next** select another song. **Stop** cancels the running session and pauses the player. Stop the server with Ctrl+C when finished.
 
 Use **Apply settings** to change the duration or gap during a session. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
@@ -20,13 +20,13 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 ## Plan, reset, or switch playlists
 
 1. Under **Playlist rounds**, pick an empty slot and open **Edit selected playlist**. Enter the round's name, paste the playlist's **Share → Copy link** URL, and choose the winning pattern.
-2. For one-click starts and resets, open the playlist in Spotify, find the first song in the intended order, and copy that song's link **from inside the playlist**. Save both links to the slot. The controller uses that song as the start even when **Shuffle after the first song** is enabled. Spotify repeat is turned off when using a saved cue.
-3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. Choose **Start from first song** when ready. To switch, select **Stop**, choose another slot, and start it. Previous rounds stay in **Full history**.
+2. For one-click starts and resets, open the playlist in Spotify and copy the intended first song's link **from inside the playlist**. Save both links to the slot. The saved song plays first, then Spotify shuffles. Spotify repeat is turned off when using a saved cue. You can also enter **Total songs** for the `Song 3 of 25` display. AppleScript supplies the current track only, so this total does not determine when playback ends.
+3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. During a running or paused round, pick a different saved slot with a first-song link and choose **Switch and start**. Confirm the switch to end the previous round and start the selected one. Previous rounds stay in **Full history**.
 4. If a slot has only a playlist link, choose **Open on Mac**, then select the intended song in the Spotify desktop app. Use **Use current song** to start the named round. This also works as a fallback if Spotify rejects a cue. The original **Start session** button uses the current player context without opening a named round.
 
 There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Duration and gap come from the dashboard when you start each round. A saved cue starts at position zero unless **Fixed offset** is selected.
 
-Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, and shuffle settings. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
+Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, and optional song totals. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
 
 To remove a slot, open **Edit selected playlist → Delete playlist**, confirm the prompt, then type the exact playlist name. The current playback and earlier history remain available.
 
@@ -41,7 +41,7 @@ Create a `playlists/` directory in the repository and drop one or more exported 
   "playlist": "https://open.spotify.com/playlist/AAAAAAAAAAAAAAAAAAAAAA",
   "first_track": "https://open.spotify.com/track/BBBBBBBBBBBBBBBBBBBBBB",
   "pattern": "Three lines",
-  "shuffle": false
+  "song_total": 25
 }
 ```
 
@@ -62,6 +62,8 @@ If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Loc
 ### TV viewer
 
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
+
+For a **Three lines** round, press **BINGO**, check the winning card, then choose **Confirm triple bingo**. This ends playback and rolls the round's played songs once in chronological order on the TV, at three seconds per title. A TV page reload joins the credits in progress.
 
 ### Pick a speaker
 

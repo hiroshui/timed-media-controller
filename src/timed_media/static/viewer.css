@@ -47,3 +47,23 @@ input, button {
 input { width: min(100%, 14rem); background: #292d37; color: inherit; }
 button { background: #d7f88d; color: #202818; font-weight: 680; }
 :focus-visible { outline: 2px solid #d7f88d; outline-offset: 3px; }
+#viewer-credits { margin-top: 3vh; }
+#viewer-credits-title { color: #facc89; margin: 0; font-size: clamp(2rem, 7vw, 5.5rem); }
+#viewer-credits-round { color: #c4c6cf; font-size: clamp(1rem, 2vw, 1.45rem); }
+#viewer-credits-scroll {
+  height: 57vh;
+  overflow: hidden;
+  mask-image: linear-gradient(transparent, black 19%, black 81%, transparent);
+}
+#viewer-credits-list { list-style: none; margin: 0; padding: 18.5vh 0 38.5vh; }
+#viewer-credits-list li {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 20vh;
+  padding: .5rem;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+#viewer-credits-list strong { font-size: clamp(1.1rem, 3.8vw, 2.8rem); }
+#viewer-credits-list span { color: #c4c6cf; font-size: clamp(.9rem, 2vw, 1.4rem); }

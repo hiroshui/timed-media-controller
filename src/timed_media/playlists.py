@@ -36,7 +36,14 @@ class Playlist(BaseModel):
     playlist: str = Field(max_length=400)
     first_track: str = Field(default="", max_length=400)
     pattern: str = Field(default="One line", max_length=48)
-    shuffle: bool = Field(default=False, strict=True)
+    song_total: int | None = Field(default=None, ge=1, le=10000, strict=True)
+    shuffle: bool = Field(default=True, strict=True)
+
+    @field_validator("shuffle")
+    @classmethod
+    def enable_legacy_shuffle(cls, value: bool) -> bool:
+        # Older saves can contain false. Shuffle is now part of playback policy.
+        return True
 
     @field_validator("name", "pattern")
     @classmethod

@@ -57,11 +57,20 @@ class PlaylistReset(PlaylistConfirmation):
     first_track: str = Field(max_length=400)
 
 
-class ViewerDisclosure(BaseModel):
-    reveal: bool = Field(strict=True)
+class PlaylistSwitch(BaseModel):
+    expected_round: int = Field(ge=1, strict=True)
+    playlist: str = Field(max_length=400)
+    first_track: str = Field(max_length=400)
+    config: Settings
+
+
+class RoundPosition(BaseModel):
     round_number: int = Field(ge=1, strict=True)
     song_number: int = Field(ge=1, strict=True)
 
+
+class ViewerDisclosure(RoundPosition):
+    reveal: bool = Field(strict=True)
 
 def lan_ip(value: str) -> bool:
     try:
@@ -212,6 +221,10 @@ def create_app(
     async def bingo() -> Status:
         return await controller.command("bingo")
 
+    @app.post("/api/bingo/confirm-triple")
+    async def confirm_triple_bingo(position: RoundPosition) -> Status:
+        return await controller.confirm_triple_bingo(position.round_number, position.song_number)
+
     @app.get("/api/history")
     async def history() -> list[HistoryEntry]:
         return controller.history
@@ -260,8 +273,18 @@ def create_app(
         if (plan.name, plan.playlist, plan.first_track) != (reset.confirm, reset.playlist, reset.first_track):
             raise Conflict("The playlist changed or its name does not match. Review the slot and try again.")
         return await controller.reset_playlist(
-            Round(slot, plan.playlist, plan.name, plan.pattern),
-            plan.first_track, plan.shuffle, reset.expected_round,
+            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
+            plan.first_track, reset.expected_round,
+        )
+
+    @app.post("/api/playlists/{slot}/switch")
+    async def switch_playlist(slot: Slot, switch: PlaylistSwitch) -> Status:
+        plan = store.get(slot)
+        if (plan.playlist, plan.first_track) != (switch.playlist, switch.first_track):
+            raise Conflict("The playlist or first song changed. Review the slot and try again.")
+        return await controller.start_playlist(
+            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
+            plan.first_track, switch.config, expected_round=switch.expected_round,
         )
 
     @app.post("/api/playlists/{slot}/{action}")
@@ -270,7 +293,7 @@ def create_app(
     ) -> Status:
         plan = store.get(slot)
         return await controller.start_playlist(
-            Round(slot, plan.playlist, plan.name, plan.pattern), plan.first_track, plan.shuffle, config,
+            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total), plan.first_track, config,
             use_current=(action == "use-current"),
         )
 

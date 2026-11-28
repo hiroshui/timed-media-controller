@@ -36,7 +36,7 @@ class Conflict(RuntimeError):
     pass
 
 
-Outcome = Literal["playing", "completed", "skipped", "restarted", "changed", "stopped", "error"]
+Outcome = Literal["playing", "completed", "skipped", "changed", "stopped", "error"]
 
 
 @dataclass
@@ -56,6 +56,7 @@ class Round:
     playlist: str
     name: str
     pattern: str
+    song_total: int | None = None
 
 
 class Status(BaseModel):
@@ -67,6 +68,7 @@ class Status(BaseModel):
     playback_remaining: float
     gap_remaining: float
     song_number: int
+    song_total: int | None
     round_number: int
     round_slot: int | None
     round_name: str | None
@@ -77,17 +79,33 @@ class Status(BaseModel):
     last_error: str | None
     history_count: int
     viewer_revealed: bool
+    triple_bingo_confirmed: bool
+
+
+class CreditSong(BaseModel):
+    number: int
+    title: str
+    artist: str
+
+
+class ViewerCredits(BaseModel):
+    elapsed: float
+    seconds_per_song: int
+    songs: list[CreditSong]
 
 
 class ViewerStatus(BaseModel):
     state: State
     round_number: int
     song_number: int
+    song_total: int | None
     winning_pattern: str | None
     remaining: float
     in_gap: bool
     title: str | None = None
     artist: str | None = None
+    triple_bingo_confirmed: bool = False
+    credits: ViewerCredits | None = None
 
 
 class Controller:
@@ -105,8 +123,12 @@ class Controller:
         self._song_number = 0
         self._round: Round | None = None
         self._viewer_revealed = False
+        self._credits_started: float | None = None
+        self._credits_songs: list[CreditSong] = []
         self._lock = asyncio.Lock()
         self._play_remaining = 0.0
+        self._played_this_excerpt = 0.0
+        self._resume_position: float | None = None
         self._gap_remaining = 0.0
         self._phase_start = 0.0
         self._paused_from = State.PLAYING
@@ -127,6 +149,7 @@ class Controller:
             playback_remaining=max(0, self._play_remaining - (elapsed if self.state == State.PLAYING else 0)),
             gap_remaining=max(0, self._gap_remaining - (elapsed if self.state == State.GAP else 0)),
             song_number=self._song_number,
+            song_total=self._round.song_total if self._round else None,
             round_number=self._round_number,
             round_slot=self._round.slot if self._round else None,
             round_name=self._round.name if self._round else None,
@@ -137,21 +160,58 @@ class Controller:
             last_error=self.last_error,
             history_count=len(self.history),
             viewer_revealed=self._viewer_revealed,
+            triple_bingo_confirmed=self._credits_started is not None,
         )
 
     def viewer_status(self) -> ViewerStatus:
         status = self.status()
         in_gap = status.state == State.GAP or status.paused_from == State.GAP
         track = self.history[-1].track if self._viewer_revealed and self.history else None
+        confirmed = self._credits_started is not None
+        credits = None
+        if self._credits_started is not None:
+            elapsed = max(0, self.clock() - self._credits_started)
+            if elapsed < len(self._credits_songs) * 3:
+                credits = ViewerCredits(elapsed=elapsed, seconds_per_song=3, songs=self._credits_songs)
         return ViewerStatus(
             state=status.state, round_number=status.round_number, song_number=status.song_number,
+            song_total=status.song_total,
             winning_pattern=status.winning_pattern,
             remaining=status.gap_remaining if in_gap else status.playback_remaining,
             in_gap=in_gap, title=track.title if track else None, artist=track.artist if track else None,
+            triple_bingo_confirmed=confirmed, credits=credits,
         )
+
+    async def confirm_triple_bingo(self, round_number: int, song_number: int) -> Status:
+        async with self._lock:
+            if (
+                self.state != State.PAUSED or self.pause_reason != "bingo" or not self._round
+                or self._round.pattern.casefold() != "three lines"
+                or (round_number, song_number) != (self._round_number, self._song_number)
+            ):
+                raise Conflict("Pause for bingo in the current three-line round before confirming it.")
+            try:
+                await self._stop()
+            except MediaError as exc:
+                await self._fail(exc)
+                raise MediaError(self.last_error) from exc
+            self._viewer_revealed = False
+            self._credits_songs = [
+                CreditSong(number=entry.number, title=entry.track.title, artist=entry.track.artist)
+                for entry in self.history
+                if entry.round_number == self._round_number and entry.played_seconds > 0
+            ]
+            self._credits_started = self.clock()
+            return self.status()
+
+    def _clear_viewer_credits(self) -> None:
+        self._credits_started = None
+        self._credits_songs = []
 
     async def reveal_to_viewers(self, reveal: bool, round_number: int, song_number: int) -> Status:
         async with self._lock:
+            if self._credits_started is not None:
+                raise Conflict("This round has ended.")
             if (round_number, song_number) != (self._round_number, self._song_number) or not song_number:
                 raise Conflict("The song changed before the viewer update. Check the current song and try again.")
             self._viewer_revealed = reveal
@@ -163,6 +223,7 @@ class Controller:
         self._phase_start = now
         if self.entry:
             self.entry.played_seconds += spent
+            self._played_this_excerpt += spent
 
     def _finish(self, outcome: Outcome) -> None:
         if self.entry:
@@ -213,6 +274,7 @@ class Controller:
     async def _begin(
         self, status: PlayerStatus, position: float | None,
         new_round: Round | None = None,
+        *, replay: HistoryEntry | None = None,
     ) -> None:
         track = self._track(status)
         self._needs_pause = True
@@ -225,25 +287,23 @@ class Controller:
             await self.media.seek(position)
         await self.media.play()
         playing = await self._wait_for_playback(True)
-        deadline = time.monotonic() + 1
-        while True:
-            if self._track(playing).id != track.id:
-                raise MediaError("The selected track changed while starting playback. Start again.")
-            if playing.state == "playing" and (position is None or abs(playing.position - position) <= 2):
-                break
-            if time.monotonic() >= deadline:
-                raise MediaError("The media player did not confirm the seek. Check the playback device.")
-            await asyncio.sleep(0.08)
-            playing = await self._probe()
+        await self._confirm_position(playing, track.id, position)
         if new_round is not None:
             self._new_round(new_round)
-        self._song_number += 1
-        self._viewer_revealed = False
-        self.entry = HistoryEntry(
-            self._song_number, track, datetime.now(timezone.utc), self._round_number,
-            self._round.name if self._round else None,
-        )
-        self.history.append(self.entry)
+        self._clear_viewer_credits()
+        if replay is None:
+            self._song_number += 1
+            self._viewer_revealed = False
+            self.entry = HistoryEntry(
+                self._song_number, track, datetime.now(timezone.utc), self._round_number,
+                self._round.name if self._round else None,
+            )
+            self.history.append(self.entry)
+        else:
+            self.entry = replay
+            replay.outcome = "playing"
+        self._played_this_excerpt = 0.0
+        self._resume_position = None
         self._play_remaining = self.config.duration
         self._gap_remaining = 0
         self._prepared_track = False
@@ -251,12 +311,29 @@ class Controller:
         self.state = State.PLAYING
         self.pause_reason = None
 
+    async def _confirm_position(
+        self, playing: PlayerStatus, track_id: str, position: float | None, tolerance: float = 2,
+    ) -> None:
+        deadline = time.monotonic() + 1
+        while True:
+            if self._track(playing).id != track_id:
+                raise MediaError("The selected track changed during playback. Start again.")
+            if playing.state == "playing" and (
+                position is None or position - tolerance <= playing.position <= position + 2
+            ):
+                return
+            if time.monotonic() >= deadline:
+                raise MediaError("The media player did not confirm the seek. Check the playback device.")
+            await asyncio.sleep(0.08)
+            playing = await self._probe()
+
     def _new_round(self, round_info: Round) -> None:
         if self._song_number:
             self._round_number += 1
         self._song_number = 0
         self._round = round_info
         self._viewer_revealed = False
+        self._clear_viewer_credits()
 
     def _offset(self) -> int:
         return self.config.offset if self.config.start_mode == "offset" else 0
@@ -276,6 +353,7 @@ class Controller:
 
     async def _move(self, direction: str, before: PlayerStatus) -> PlayerStatus:
         self._needs_pause = True
+        await self._enable_shuffle()
         if direction == "next":
             await self.media.next_track()
         else:
@@ -345,7 +423,7 @@ class Controller:
             raise MediaError("The media player lost the current track.")
         elif status.state != "playing":
             self._spend_play_time(now, max(0, status.position - before.position))
-            self._freeze("spotify", State.PLAYING)
+            self._freeze("spotify", State.PLAYING, max(before.position, status.position))
         else:
             self._spend_play_time(now)
             if self._play_remaining <= 0:
@@ -402,8 +480,13 @@ class Controller:
                 delay = min(interval, max(0.01, remaining))
             await asyncio.sleep(delay)
 
-    def _freeze(self, reason: Literal["host", "bingo", "spotify"], phase: State) -> None:
+    def _freeze(
+        self, reason: Literal["host", "bingo", "spotify"], phase: State, position: float | None = None,
+    ) -> None:
         self._paused_from = phase
+        self._resume_position = None
+        if phase == State.PLAYING and position is not None and self.player and self.player.track:
+            self._resume_position = min(position, max(0, self.player.track.duration - 0.1))
         self.pause_reason = reason
         self.state = State.PAUSED
 
@@ -425,7 +508,7 @@ class Controller:
                 raise Conflict("The controller is shutting down.")
             phase = self._paused_from if self.state == State.PAUSED else self.state
             if phase == State.PLAYING and self.entry:
-                self._play_remaining = config.duration - self.entry.played_seconds
+                self._play_remaining = config.duration - self._played_this_excerpt
             elif phase == State.GAP:
                 self._gap_remaining += config.gap - self.config.gap
             self.config = config
@@ -440,6 +523,7 @@ class Controller:
             self._song_number = 0
             self._round = None
             self._viewer_revealed = False
+            self._clear_viewer_credits()
 
     async def show_playlist(self, playlist: str) -> None:
         async with self._lock:
@@ -447,20 +531,26 @@ class Controller:
             assert isinstance(self.media, PlaylistBackend)
             await self.media.show_playlist(playlist)
 
-    def _check_playlist_ready(self) -> None:
+    def _check_playlist_ready(self, *, allow_active: bool = False) -> None:
         if self._closed:
             raise Conflict("The controller is shutting down.")
         if not isinstance(self.media, PlaylistBackend):
             raise Conflict("This media player does not support Spotify playlist links.")
-        if self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
+        if not allow_active and self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
             raise Conflict("Stop the session before changing playlists.")
 
     async def start_playlist(
-        self, round_info: Round, first_track: str, shuffle: bool,
-        config: Settings | None, *, use_current: bool = False,
+        self, round_info: Round, first_track: str,
+        config: Settings | None, *, use_current: bool = False, expected_round: int | None = None,
     ) -> Status:
         async with self._lock:
-            self._check_playlist_ready()
+            self._check_playlist_ready(allow_active=expected_round is not None)
+            active = self.state in {State.PLAYING, State.PAUSED, State.GAP}
+            if expected_round is not None:
+                if expected_round != self._round_number:
+                    raise Conflict("The active round changed. Check the selected playlist and try again.")
+                if active and self._round and self._round.slot == round_info.slot:
+                    raise Conflict("Use Reset playlist to restart the active playlist.")
             if not first_track and not use_current:
                 raise Conflict("Save the first song's link, or open the playlist on the Mac and select a song.")
             assert isinstance(self.media, PlaylistBackend)
@@ -468,7 +558,9 @@ class Controller:
                 if use_current:
                     await self._start(config, round_info)
                     return self.status()
-                status = await self._cue_playlist(round_info.playlist, first_track, shuffle)
+                if active:
+                    await self._stop()
+                status = await self._cue_playlist(round_info.playlist, first_track)
                 if config is not None:
                     self.config = config
                 await self._begin(status, self._offset(), round_info)
@@ -478,23 +570,28 @@ class Controller:
                 await self._fail(exc)
                 raise MediaError(self.last_error) from exc
 
-    async def _cue_playlist(self, playlist: str, first_track: str, shuffle: bool) -> PlayerStatus:
+    async def _enable_shuffle(self) -> None:
+        if isinstance(self.media, PlaylistBackend):
+            await self.media.enable_shuffle()
+
+    async def _cue_playlist(self, playlist: str, first_track: str) -> PlayerStatus:
         assert isinstance(self.media, PlaylistBackend)
         self.state = State.TRANSITIONING
         await self._pause_player()
         self._needs_pause = True
-        expected = await self.media.cue_playlist(playlist, first_track, shuffle)
+        expected = await self.media.cue_playlist(playlist, first_track)
         deadline = time.monotonic() + 2.5
         while True:
             status = await self._probe()
             if status.state == "playing" and status.track and status.track.id == expected:
+                await self.media.enable_shuffle()
                 return status
             if time.monotonic() >= deadline:
                 raise MediaError("Spotify did not cue the first song. Copy its link directly from this playlist.")
             await asyncio.sleep(0.12)
 
     async def reset_playlist(
-        self, round_info: Round, first_track: str, shuffle: bool, expected_round: int,
+        self, round_info: Round, first_track: str, expected_round: int,
     ) -> Status:
         async with self._lock:
             if self._closed or not isinstance(self.media, PlaylistBackend):
@@ -511,7 +608,7 @@ class Controller:
                 raise Conflict("Stop the current round before resetting a different playlist.")
             try:
                 await self._stop()
-                cued = await self._cue_playlist(round_info.playlist, first_track, shuffle)
+                cued = await self._cue_playlist(round_info.playlist, first_track)
                 paused = await self._pause_player()
                 track_id = self._track(cued).id
                 if self._track(paused).id != track_id:
@@ -540,6 +637,7 @@ class Controller:
             raise Conflict("A session is already active.")
         status = await self._probe()
         self._track(status)
+        await self._enable_shuffle()
         if config is not None:
             self.config = config
         await self._begin(
@@ -557,8 +655,13 @@ class Controller:
         before = self.player
         requested_at = self.clock()
         status = await self._pause_player()
+        resume_position = status.position
         if phase == State.PLAYING:
             changed = before and self._replaced(before, status, self.clock() - self._phase_start)
+            if before and not changed:
+                resume_position = max(
+                    status.position, before.position + max(0, requested_at - self._phase_start),
+                )
             self._spend_play_time(requested_at)
             if changed:
                 self._finish("changed")
@@ -567,14 +670,14 @@ class Controller:
         else:
             self._gap_remaining -= max(0, requested_at - self._phase_start)
             await self._update_gap(status, before)
-        self._freeze(reason, phase)
+        self._freeze(reason, phase, resume_position)
 
     async def _resume(self) -> None:
         if self.state != State.PAUSED:
             raise Conflict("The session is not paused.")
         before = self.player
         status = await self._keep_paused(before, await self._probe())
-        self._track(status)
+        track = self._track(status)
         if self._paused_from == State.GAP:
             self.state = State.GAP
         elif self._play_remaining <= 0:
@@ -583,10 +686,20 @@ class Controller:
         else:
             await self.media.play()
             playing = await self._wait_for_playback(True)
-            if self._track(playing).id != status.track.id:
+            if self._track(playing).id != track.id:
                 raise MediaError("The selected track changed while resuming playback. Start again.")
+            target = self._resume_position
+            if target is not None and not target - 0.75 <= playing.position <= target + 2:
+                await asyncio.sleep(0.12)
+                playing = await self._probe()
+                if self._track(playing).id != track.id:
+                    raise MediaError("The selected track changed while resuming playback. Start again.")
+                if not target - 0.75 <= playing.position <= target + 2:
+                    await self.media.seek(target)
+            await self._confirm_position(playing, track.id, target, tolerance=0.75)
             self.state = State.PLAYING
         self._phase_start = self.clock()
+        self._resume_position = None
         self.pause_reason = None
 
     async def _stop(self) -> None:
@@ -597,6 +710,7 @@ class Controller:
             self._spend_play_time(self.clock())
         self._finish("stopped")
         self.state = State.STOPPED
+        self._resume_position = None
         self._gap_remaining = self._play_remaining = 0
         self.pause_reason = self.last_error = None
 
@@ -607,15 +721,25 @@ class Controller:
             raise Conflict("A track change just completed. Try again in a moment.")
         before = self.player
         status = await self._probe()
-        self._track(status)
+        track = self._track(status)
+        if action == "restart":
+            replay = self.history[-1] if self._song_number and self.history else None
+            if replay is None or replay.track.id != track.id or self._prepared_track:
+                raise Conflict("The player has already moved to a different song.")
+            if self.state == State.PLAYING:
+                self._spend_play_time(self.clock())
+            self.state = State.TRANSITIONING
+            await self._begin(status, 0, replay=replay)
+            self._transitioned_at = self.clock()
+            return
         if self.state == State.PLAYING:
             self._spend_play_time(self.clock())
-        self._finish("restarted" if action == "restart" else "skipped")
+        self._finish("skipped")
         self.state = State.TRANSITIONING
         prepared = self._prepared_track or (before is not None and self._replaced(before, status))
         if action == "previous" or (action == "next" and not prepared):
             status = await self._move(action, status)
-        await self._begin(status, 0 if action == "restart" else self._offset())
+        await self._begin(status, self._offset())
         self._transitioned_at = self.clock()
 
     async def command(self, action: str, config: Settings | None = None) -> Status:
