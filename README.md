@@ -26,7 +26,7 @@ There are 12 slots, shared by the Mac and connected phones. The plan is stored l
 
 ## Run a music bingo round
 
-- Give each player a distinct card generated from the playlist for that round. Announce the winning pattern before playback. A line usually means a row, column, or diagonal. Other patterns include two lines, four corners, and a full card. Agree on the free-space and tie rules in advance.
+- Give each player a distinct card generated from the playlist for that round. Announce the winning pattern before playback. A line usually means a row, column, or diagonal. For double or triple bingo, players complete two or three distinct lines on the same card. Other patterns include four corners and a full card. Agree on the free-space and tie rules in advance.
 - Play excerpts and have players mark each song they recognize. Around 20–30 seconds per excerpt is a common starting point. Run a practice excerpt if the group is new to the format.
 - When someone calls bingo, select **BINGO** and check their winning squares against the current round's played songs. If you announce a second pattern using the same cards, choose **Resume** so the played list and timer carry on. Start a new playlist round when you hand out a new set of cards. [Music Bingo Card Generator](https://musicbingogenerator.com/), [Music Bingo rules](https://www.music-bingo.org/), [Geeks Who Drink host handbook](https://sites.google.com/geekswhodrink.com/qmhandbook/music-bingo-handbook/hosting-a-music-bingo-event), [Fat City Music Bingo rules](https://www.fatcityentertainment.com/music-bingo-rules.html)
 

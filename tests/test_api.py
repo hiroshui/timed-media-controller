@@ -96,7 +96,7 @@ def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
     plan = {
         "name": "Round A", "playlist": "https://open.spotify.com/playlist/" + "A" * 22 + "?si=ignored",
         "first_track": "https://open.spotify.com/intl-de/track/" + "B" * 22,
-        "pattern": "Four corners",
+        "pattern": "Three lines",
     }
     with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
         for slot in range(1, 6):
@@ -105,7 +105,7 @@ def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
         assert len(PlaylistStore(file).entries) == 5
         assert client.post("/api/playlists/1/open", headers=CONTROL).status_code == 204
         first = client.post("/api/playlists/1/start", json={"duration": 20}, headers=CONTROL).json()
-        assert (first["round_number"], first["song_number"], first["winning_pattern"]) == (1, 1, "Four corners")
+        assert (first["round_number"], first["song_number"], first["winning_pattern"]) == (1, 1, "Three lines")
         assert client.post("/api/playlists/2/start", headers=CONTROL).status_code == 409
         client.post("/api/session/stop", headers=CONTROL)
         second = client.post("/api/playlists/1/start", headers=CONTROL).json()
