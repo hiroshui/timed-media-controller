@@ -13,7 +13,7 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 
 Select a saved playlist to edit its song length, gap, and start position. **Apply settings** saves those values to that slot and applies them live when it is the active round. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
-With a saved first song, **Start selected playlist** starts that slot with its timing. A slot without a first song opens the selected playlist in Spotify. For a session previously started from the current Spotify context without a saved slot, **Apply to current playback** uses the displayed timings in that session.
+**Start selected playlist** starts the saved playlist shuffled, with its timing. For a session previously started from the current Spotify context without a saved slot, **Apply to current playback** uses the displayed timings in that session.
 
 **Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
 
@@ -26,13 +26,13 @@ Run `./start.sh --mock` to try the interface with demo tracks and no Spotify con
 ## Plan, reset, or switch playlists
 
 1. Under **Playlist rounds**, pick an empty slot and open **Edit selected playlist**. Enter the round's name, paste the playlist's **Share → Copy link** URL, and choose the winning pattern.
-2. For one-click starts and resets, open the playlist in Spotify and copy the intended first song's link **from inside the playlist**. Save both links to the slot. The saved song plays first, then Spotify shuffles. Spotify repeat is turned off when using a saved cue. Under the playlist selector, enter **Total songs** and choose **Save total** to show `Song 3 of 25`. This also updates a round already using that slot. AppleScript supplies the current track only, so this total does not determine when playback ends.
-3. Pick the slot and choose **Start from first song**. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The first song will be paused at the beginning. During a running or paused round, pick a different saved slot with a first-song link and choose **Switch and start**. Confirm the switch to end the previous round and start the selected one. Previous rounds stay in **Full history**.
-4. If a slot has only a playlist link, choose **Open on Mac**, then play the intended first song in Spotify. Choose **Copy Spotify's current song** and **Save playlist** to enable automatic switching. Choose **Start Spotify's selected song** to use that current song immediately as a one-off start. **Start session** with no saved slot selected uses the current player context.
+2. Under the playlist selector, enter **Total songs** and choose **Save total** to show `Song 3 of 25`. This also updates a round already using that slot. AppleScript supplies the current track only, so this total does not determine when playback ends.
+3. Pick the slot and choose **Start selected playlist**. Spotify picks a song with shuffle enabled. During a running or paused round, choose another saved slot, choose **Switch and start**, and confirm. If Spotify keeps reporting the previous song, the app retries and pauses if it still cannot confirm the switch.
+4. To reset an existing round, choose **Reset playlist**, confirm the prompt, then type the exact saved playlist name. The round is ready for a new shuffled start. Previous rounds stay in **Full history**.
 
-There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Each slot keeps its own timing, and the controller loads it when starting or switching playlists. A saved cue starts at position zero unless **Fixed offset** is selected.
+There are 12 slots, shared by the Mac and connected phones. The plan is stored locally at `~/Library/Application Support/Timed Media Controller/playlists.json`. Each slot keeps its own timing, and the controller loads it when starting or switching playlists. A shuffled song starts at position zero unless **Fixed offset** is selected.
 
-Use **Export JSON** in **Playlist rounds** to download all saved slots, including their cue links, winning patterns, optional song totals, and timing. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
+Use **Export JSON** in **Playlist rounds** to download all saved slots, including their playlist links, winning patterns, optional song totals, and timing. **Import JSON** loads a backup from the Mac or phone. Check the playlist count before confirming the replacement of all saved slots. Playback and round history continue when slots are replaced.
 
 To remove a slot, open **Edit selected playlist → Delete playlist**, confirm the prompt, then type the exact playlist name. The current playback and earlier history remain available.
 
@@ -45,7 +45,6 @@ Create a `playlists/` directory in the repository and drop one or more exported 
   "slot": 5,
   "name": "80s round",
   "playlist": "https://open.spotify.com/playlist/AAAAAAAAAAAAAAAAAAAAAA",
-  "first_track": "https://open.spotify.com/track/BBBBBBBBBBBBBBBBBBBBBB",
   "pattern": "Three lines",
   "song_total": 25
 }
@@ -69,7 +68,7 @@ If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Loc
 
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
-Press **BINGO** to pause and check the winning card. Press the same button again and confirm **Sicher beenden?** to finish the playlist. The TV shows the thank-you message for four seconds and then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
+Press **BINGO** to pause and check the winning card. Press the same button again, confirm **Sicher beenden?**, and optionally enter the winner. The TV shows the winner and thank-you message for four seconds, then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
 
 Edit **Gästeliste und Abspann** in settings and enter one name per line. Press **Willkommen** to save any changes and display each guest's name for three seconds on the TV. The welcome leaves playback controls and timing as they were.
 

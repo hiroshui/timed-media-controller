@@ -395,3 +395,36 @@ def test_full_song_mode_survives_restart_of_same_song():
         assert restarted.position == 0 and restarted.playback_remaining == 12
 
     asyncio.run(check())
+
+
+def test_shuffled_playlist_rejects_unchanged_spotify_song(monkeypatch):
+    from types import SimpleNamespace
+
+    import timed_media.controller as module
+    from timed_media.controller import Round
+
+    async def check():
+        controller, media, _, _, _ = scenario()
+        attempts = []
+        now = 0
+
+        def monotonic():
+            nonlocal now
+            now += 3
+            return now
+
+        async def stuck(playlist):
+            attempts.append(playlist)
+            await media.play()
+
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=monotonic))
+        monkeypatch.setattr(media, "play_playlist", stuck)
+        plan = Round(1, "spotify:playlist:" + "A" * 22, "Test", "One line")
+        with pytest.raises(MediaError, match="did not confirm a new song"):
+            await controller.start_playlist(plan, Settings())
+        assert attempts == [plan.playlist, plan.playlist]
+        assert controller.status().state == State.ERROR
+        assert (await media.get_status()).state == "paused"
+        assert not controller.history
+
+    asyncio.run(check())

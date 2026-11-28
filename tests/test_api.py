@@ -109,7 +109,8 @@ def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
         assert client.post("/api/playlists/2/start", headers=CONTROL).status_code == 409
         client.post("/api/session/stop", headers=CONTROL)
         second = client.post("/api/playlists/1/start", headers=CONTROL).json()
-        assert (second["round_number"], second["song_number"], second["track"]["id"]) == (2, 1, "mock:1")
+        assert (second["round_number"], second["song_number"]) == (2, 1)
+        assert second["track"]["id"] != first["track"]["id"]
         assert [row["round_number"] for row in client.get("/api/history").json()] == [1, 2]
         assert client.request(
             "DELETE", "/api/playlists/1", headers=CONTROL,
@@ -119,7 +120,7 @@ def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
         assert "1" not in client.get("/api/playlists").json()
 
 
-def test_playlist_links_reject_untrusted_urls_and_accept_manual_cue():
+def test_playlist_links_reject_untrusted_urls_and_start_without_track_link():
     _, client = setup()
     plan = {"name": "Manual round", "playlist": "spotify:playlist:" + "A" * 22}
     with client:
@@ -132,8 +133,7 @@ def test_playlist_links_reject_untrusted_urls_and_accept_manual_cue():
                 "/api/playlists/1", json=plan | {"playlist": invalid}, headers=CONTROL,
             ).status_code == 422
         assert client.put("/api/playlists/1", json=plan, headers=CONTROL).status_code == 200
-        assert client.post("/api/playlists/1/start", headers=CONTROL).status_code == 409
-        started = client.post("/api/playlists/1/use-current", headers=CONTROL)
+        started = client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
         assert started.json()["round_name"] == "Manual round"
 
 
@@ -223,7 +223,7 @@ def test_reset_and_delete_require_current_playlist_name_and_reset_keeps_history(
         assert client.get("/api/status").json()["song_number"] == 2
         result = client.post("/api/playlists/1/reset", json=reset, headers=CONTROL).raise_for_status().json()
         assert (result["state"], result["player_state"], result["song_number"]) == ("stopped", "paused", 0)
-        assert result["track"]["id"] == "mock:1" and result["position"] == 0
+        assert result["round_slot"] == 1
         assert result["round_number"] == 2 and result["history_count"] == 2
         assert client.post("/api/playlists/1/reset", json=reset, headers=CONTROL).status_code == 409
         restarted = client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status().json()
@@ -388,9 +388,9 @@ def test_bingo_credits_stop_any_round_and_expire_without_repeating():
     confirm = {"round_number": 1, "song_number": 2}
     with TestClient(app, base_url=f"http://{host}", client=("127.0.0.1", 50000)) as client:
         client.put("/api/playlists/1", json=plan, headers=CONTROL).raise_for_status()
-        client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
+        first = client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status().json()
         clock[0] = 4
-        client.post("/api/playback/next", headers=CONTROL).raise_for_status()
+        second = client.post("/api/playback/next", headers=CONTROL).raise_for_status().json()
         clock[0] = 7
         assert client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).status_code == 409
         assert client.get("/api/viewer").json()["credits"] is None
@@ -398,16 +398,19 @@ def test_bingo_credits_stop_any_round_and_expire_without_repeating():
         assert client.post(
             "/api/bingo/confirm", json=confirm | {"song_number": 1}, headers=CONTROL
         ).status_code == 409
-        result = client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).raise_for_status().json()
+        result = client.post(
+            "/api/bingo/confirm", json=confirm | {"winner": "Alex"}, headers=CONTROL,
+        ).raise_for_status().json()
         assert result["state"] == "stopped" and result["player_state"] == "paused"
         current = client.get("/api/viewer").json()
         assert current["bingo_confirmed"]
         assert [(item["number"], item["title"]) for item in current["credits"]["songs"]] == [
-            (1, "Midnight Drive"), (2, "Open Window"),
+            (1, first["track"]["title"]), (2, second["track"]["title"]),
         ]
         assert current["credits"]["seconds_per_song"] == 3
         assert current["credits"]["intro_seconds"] == 4
         assert current["credits"]["intro_text"] == "Danke fürs Spielen!"
+        assert current["credits"]["winner"] == "Alex"
         clock[0] += 4
         assert client.get("/api/viewer").json()["credits"]["elapsed"] == 4
         assert client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).status_code == 409

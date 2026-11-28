@@ -94,6 +94,7 @@ class ViewerCredits(BaseModel):
     seconds_per_song: int
     intro_seconds: int
     intro_text: str
+    winner: str | None = None
     songs: list[CreditSong]
 
 
@@ -138,6 +139,7 @@ class Controller:
         self._credits_started: float | None = None
         self._credits_songs: list[CreditSong] = []
         self._credits_intro = ""
+        self._credits_winner: str | None = None
         self._welcome_started: float | None = None
         self._welcome_guests: list[str] = []
         self._lock = asyncio.Lock()
@@ -191,7 +193,7 @@ class Controller:
             if elapsed < 4 + len(self._credits_songs) * 3:
                 credits = ViewerCredits(
                     elapsed=elapsed, seconds_per_song=3, intro_seconds=4,
-                    intro_text=self._credits_intro, songs=self._credits_songs,
+                    intro_text=self._credits_intro, winner=self._credits_winner, songs=self._credits_songs,
                 )
         welcome = None
         if self._welcome_started is not None:
@@ -220,7 +222,7 @@ class Controller:
             self._welcome_started = self.clock()
             return self.status()
 
-    async def confirm_bingo(self, round_number: int, song_number: int, intro: str) -> Status:
+    async def confirm_bingo(self, round_number: int, song_number: int, intro: str, winner: str = "") -> Status:
         async with self._lock:
             if (
                 self.state != State.PAUSED or self.pause_reason != "bingo" or not song_number
@@ -242,12 +244,14 @@ class Controller:
             ]
             self._credits_started = self.clock()
             self._credits_intro = intro
+            self._credits_winner = winner.strip() or None
             return self.status()
 
     def _clear_viewer_credits(self) -> None:
         self._credits_started = None
         self._credits_songs = []
         self._credits_intro = ""
+        self._credits_winner = None
 
     async def reveal_to_viewers(self, reveal: bool, round_number: int, song_number: int) -> Status:
         async with self._lock:
@@ -601,7 +605,7 @@ class Controller:
             raise Conflict("Stop the session before changing playlists.")
 
     async def start_playlist(
-        self, round_info: Round, first_track: str,
+        self, round_info: Round,
         config: Settings | None, *, use_current: bool = False, expected_round: int | None = None,
     ) -> Status:
         async with self._lock:
@@ -612,8 +616,6 @@ class Controller:
                     raise Conflict("The active round changed. Check the selected playlist and try again.")
                 if active and self._round and self._round.slot == round_info.slot:
                     raise Conflict("Use Reset playlist to restart the active playlist.")
-            if not first_track and not use_current:
-                raise Conflict("Save the first song's link, or open the playlist on the Mac and select a song.")
             assert isinstance(self.media, PlaylistBackend)
             try:
                 if use_current:
@@ -621,7 +623,7 @@ class Controller:
                     return self.status()
                 if active:
                     await self._stop()
-                status = await self._cue_playlist(round_info.playlist, first_track)
+                status = await self._play_playlist(round_info.playlist)
                 if config is not None:
                     self.config = config
                 await self._begin(status, self._offset(), round_info)
@@ -635,32 +637,38 @@ class Controller:
         if isinstance(self.media, PlaylistBackend):
             await self.media.enable_shuffle()
 
-    async def _cue_playlist(self, playlist: str, first_track: str) -> PlayerStatus:
+    async def _play_playlist(self, playlist: str) -> PlayerStatus:
         assert isinstance(self.media, PlaylistBackend)
         self.state = State.TRANSITIONING
-        await self._pause_player()
+        previous = await self._pause_player()
+        previous_id = previous.track.id if previous.track else None
         self._needs_pause = True
-        expected = await self.media.cue_playlist(playlist, first_track)
-        deadline = time.monotonic() + 2.5
-        while True:
-            status = await self._probe()
-            if status.state == "playing" and status.track and status.track.id == expected:
-                await self.media.enable_shuffle()
-                return status
-            if time.monotonic() >= deadline:
-                raise MediaError("Spotify did not cue the first song. Copy its link directly from this playlist.")
-            await asyncio.sleep(0.12)
+        for _ in range(2):
+            await self.media.play_playlist(playlist)
+            deadline = time.monotonic() + 2.25
+            while True:
+                status = await self._probe()
+                if status.track and status.track.id != previous_id:
+                    if status.state != "playing":
+                        await self.media.play()
+                        status = await self._wait_for_playback(True)
+                    if status.track and status.track.id != previous_id:
+                        await self.media.enable_shuffle()
+                        return status
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(0.12)
+            await self._pause_player()
+        raise MediaError("Spotify did not confirm a new song for the selected playlist. Playback is paused.")
 
     async def reset_playlist(
-        self, round_info: Round, first_track: str, expected_round: int, config: Settings | None = None,
+        self, round_info: Round, expected_round: int, config: Settings | None = None,
     ) -> Status:
         async with self._lock:
             if self._closed or not isinstance(self.media, PlaylistBackend):
                 raise Conflict("Playlist reset is unavailable.")
             if expected_round != self._round_number:
                 raise Conflict("The round changed after confirmation. Check the selected playlist and try again.")
-            if not first_track:
-                raise Conflict("Save the first song's link before resetting this playlist.")
             active = self.state in {State.PLAYING, State.PAUSED, State.GAP}
             if active and (
                 not self._round or self._round.slot != round_info.slot
@@ -669,21 +677,6 @@ class Controller:
                 raise Conflict("Stop the current round before resetting a different playlist.")
             try:
                 await self._stop()
-                cued = await self._cue_playlist(round_info.playlist, first_track)
-                paused = await self._pause_player()
-                track_id = self._track(cued).id
-                if self._track(paused).id != track_id:
-                    raise MediaError("The selected track changed while resetting the playlist.")
-                await self.media.seek(0)
-                deadline = time.monotonic() + 1.5
-                while True:
-                    status = await self._probe()
-                    if self._track(status).id == track_id and status.position <= 0.5 and status.state == "paused":
-                        break
-                    if time.monotonic() >= deadline:
-                        raise MediaError("Spotify did not confirm the paused start position.")
-                    await asyncio.sleep(0.08)
-                self._needs_pause = False
                 if config is not None:
                     self.config = config
                 self._new_round(round_info)

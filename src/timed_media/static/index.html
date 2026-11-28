@@ -155,9 +155,8 @@
             </div>
           </div>
           <div class="round-actions">
-            <button id="round-start" type="button" class="primary" disabled>Start from first song</button>
+            <button id="round-start" type="button" class="primary" disabled>Start shuffled playlist</button>
             <button id="round-open" type="button" disabled>Open on Mac</button>
-            <button id="round-current" type="button" class="quiet" disabled>Start Spotify's selected song</button>
             <button id="round-reset" type="button" class="quiet" disabled>Reset playlist</button>
           </div>
           <p id="round-help" class="field-help" hidden></p>
@@ -169,17 +168,11 @@
               <label class="field-label" for="round-playlist">Spotify playlist link</label>
               <input id="round-playlist" required maxlength="400" inputmode="url" autocomplete="off"
                      placeholder="https://open.spotify.com/playlist/…">
-              <label class="field-label" for="round-first">First song link for one-click reset</label>
-              <input id="round-first" maxlength="400" inputmode="url" autocomplete="off"
-                     placeholder="https://open.spotify.com/track/…">
-              <button id="round-copy-current" type="button" class="quiet" disabled>Copy Spotify's current song</button>
-              <p class="field-help">Copy both links from Spotify. Copy the song link from inside that playlist.</p>
               <label class="field-label" for="round-pattern">Winning pattern</label>
               <select id="round-pattern">
                 <option>One line</option><option>Two lines</option><option>Three lines</option><option>Four corners</option>
                 <option>Full card</option><option>Host's choice</option>
               </select>
-              <p class="field-help">The first song starts the round. Spotify shuffles the remaining songs.</p>
               <div class="round-actions">
                 <button id="round-save" type="submit">Save playlist</button>
                 <button id="round-delete" type="button" class="quiet" disabled>Delete playlist</button>

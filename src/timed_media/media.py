@@ -43,7 +43,7 @@ class MediaBackend(Protocol):
 @runtime_checkable
 class PlaylistBackend(MediaBackend, Protocol):
     async def enable_shuffle(self) -> None: ...
-    async def cue_playlist(self, playlist: str, first_track: str) -> str: ...
+    async def play_playlist(self, playlist: str) -> None: ...
     async def show_playlist(self, playlist: str) -> None: ...
 
 
@@ -112,16 +112,13 @@ return playbackState & separator & trackID & separator & trackName & separator &
     async def enable_shuffle(self) -> None:
         await self._run("if not shuffling then set shuffling to true")
 
-    async def cue_playlist(self, playlist: str, first_track: str) -> str:
-        if not re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{22}", playlist) or not re.fullmatch(
-            r"spotify:track:[A-Za-z0-9]{22}", first_track,
-        ):
-            raise MediaError("Invalid Spotify playlist or track link.")
+    async def play_playlist(self, playlist: str) -> None:
+        if not re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{22}", playlist):
+            raise MediaError("Invalid Spotify playlist link.")
         await self._run(
             'set shuffling to true\nset repeating to false\n'
-            f'play track "{first_track}" in context "{playlist}"'
+            f'play track "" in context "{playlist}"'
         )
-        return first_track
 
     async def show_playlist(self, playlist: str) -> None:
         if not re.fullmatch(r"spotify:playlist:[A-Za-z0-9]{22}", playlist):
@@ -252,14 +249,13 @@ class MockMediaBackend:
     async def enable_shuffle(self) -> None:
         self.shuffle = True
 
-    async def cue_playlist(self, playlist: str, first_track: str) -> str:
+    async def play_playlist(self, playlist: str) -> None:
         if not self.tracks:
             raise MediaError("No demo tracks are available.")
-        self.index = 0
+        self.index = (self.index + 1) % len(self.tracks)
         self.position = 0.0
         self.updated = self.clock()
         self.state = "playing"
-        return self.tracks[0].id
 
     async def show_playlist(self, playlist: str) -> None:
         pass

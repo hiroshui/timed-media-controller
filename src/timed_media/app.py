@@ -54,13 +54,11 @@ class PlaylistConfirmation(BaseModel):
 
 class PlaylistReset(PlaylistConfirmation):
     expected_round: int = Field(ge=1, strict=True)
-    first_track: str = Field(max_length=400)
 
 
 class PlaylistSwitch(BaseModel):
     expected_round: int = Field(ge=1, strict=True)
     playlist: str = Field(max_length=400)
-    first_track: str = Field(max_length=400)
     config: Settings | None = None
 
 
@@ -80,6 +78,10 @@ class RoundPosition(BaseModel):
 
 class ViewerDisclosure(RoundPosition):
     reveal: bool = Field(strict=True)
+
+
+class BingoResult(RoundPosition):
+    winner: str = Field(default="", max_length=100)
 
 
 class HostDashboard(Status):
@@ -248,8 +250,10 @@ def create_app(
         return await controller.command("bingo")
 
     @app.post("/api/bingo/confirm")
-    async def confirm_bingo(position: RoundPosition) -> Status:
-        return await controller.confirm_bingo(position.round_number, position.song_number, store.event.credits_message)
+    async def confirm_bingo(result: BingoResult) -> Status:
+        return await controller.confirm_bingo(
+            result.round_number, result.song_number, store.event.credits_message, result.winner,
+        )
 
     @app.put("/api/event")
     async def save_event(event: EventSettings) -> EventSettings:
@@ -327,21 +331,21 @@ def create_app(
     @app.post("/api/playlists/{slot}/reset")
     async def reset_playlist(slot: Slot, reset: PlaylistReset) -> Status:
         plan = store.get(slot)
-        if (plan.name, plan.playlist, plan.first_track) != (reset.confirm, reset.playlist, reset.first_track):
+        if (plan.name, plan.playlist) != (reset.confirm, reset.playlist):
             raise Conflict("The playlist changed or its name does not match. Review the slot and try again.")
         return await controller.reset_playlist(
             Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
-            plan.first_track, reset.expected_round, plan.settings,
+            reset.expected_round, plan.settings,
         )
 
     @app.post("/api/playlists/{slot}/switch")
     async def switch_playlist(slot: Slot, switch: PlaylistSwitch) -> Status:
         plan = store.get(slot)
-        if (plan.playlist, plan.first_track) != (switch.playlist, switch.first_track):
-            raise Conflict("The playlist or first song changed. Review the slot and try again.")
+        if plan.playlist != switch.playlist:
+            raise Conflict("The playlist changed. Review the slot and try again.")
         return await controller.start_playlist(
             Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
-            plan.first_track, switch.config or plan.settings, expected_round=switch.expected_round,
+            switch.config or plan.settings, expected_round=switch.expected_round,
         )
 
     @app.post("/api/playlists/{slot}/{action}")
@@ -350,7 +354,7 @@ def create_app(
     ) -> Status:
         plan = store.get(slot)
         return await controller.start_playlist(
-            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total), plan.first_track,
+            Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
             config or plan.settings,
             use_current=(action == "use-current"),
         )

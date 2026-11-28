@@ -84,7 +84,9 @@ function renderCredits(status) {
     round: status.round_number, elapsed: current.elapsed, seconds: current.seconds_per_song,
     intro: current.intro_seconds || 0, received: performance.now(),
   };
-  viewerElement("credits-intro").textContent = current.intro_text || "";
+  viewerElement("credits-thanks").textContent = current.intro_text || "";
+  viewerElement("credits-winner").hidden = !current.winner;
+  viewerElement("credits-winner").textContent = current.winner ? `Gewonnen hat: ${current.winner}` : "";
   if (!creditsFrame) creditsFrame = requestAnimationFrame(scrollCredits);
 }
 

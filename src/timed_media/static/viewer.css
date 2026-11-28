@@ -67,6 +67,7 @@ button { background: #d7f88d; color: #202818; font-weight: 680; }
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+#viewer-credits-winner { color: #facc89; }
 #viewer-credits-round { color: #c4c6cf; font-size: clamp(1rem, 2vw, 1.45rem); }
 #viewer-credits-scroll {
   height: 57vh;
