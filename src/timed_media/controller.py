@@ -146,6 +146,7 @@ class Controller:
         self.pause_reason: Literal["host", "bingo", "spotify"] | None = None
         self.history: list[HistoryEntry] = []
         self.entry: HistoryEntry | None = None
+        self._current_song: HistoryEntry | None = None
         self._round_number = 1
         self._song_number = 0
         self._round: Round | None = None
@@ -214,7 +215,7 @@ class Controller:
     def viewer_status(self) -> ViewerStatus:
         status = self.status()
         in_gap = status.state == State.GAP or status.paused_from == State.GAP
-        track = self.history[-1].track if self._viewer_revealed and self.history else None
+        track = self._current_song.track if self._viewer_revealed and self._current_song else None
         confirmed = self._credits_started is not None
         credits = None
         if status.credits_display == "rolling" and self._credits_started is not None:
@@ -424,7 +425,7 @@ class Controller:
     async def _begin(
         self, status: PlayerStatus, position: float | None,
         new_round: Round | None = None,
-        *, replay: HistoryEntry | None = None, reuse_playing: bool = False,
+        *, replay: HistoryEntry | None = None, song_number: int | None = None, reuse_playing: bool = False,
     ) -> None:
         track = self._track(status)
         full_song = replay is not None and self._full_song
@@ -458,8 +459,14 @@ class Controller:
                 )
         self._clear_viewer_credits()
         if replay is None:
-            self._song_number += 1
+            self._song_number = song_number if song_number is not None else self._song_number + 1
             self._viewer_revealed = False
+            replay = next(
+                (entry for entry in reversed(self.history)
+                 if (entry.round_number, entry.number, entry.track.id) == (self._round_number, self._song_number, track.id)),
+                None,
+            )
+        if replay is None:
             self.entry = HistoryEntry(
                 self._song_number, track, datetime.now(timezone.utc), self._round_number,
                 self._round.name if self._round else None,
@@ -468,6 +475,7 @@ class Controller:
         else:
             self.entry = replay
             replay.outcome = "playing"
+        self._current_song = self.entry
         self._played_this_excerpt = 0.0
         self._resume_position = None
         self._full_song = full_song
@@ -505,6 +513,7 @@ class Controller:
         if self._song_number:
             self._round_number += 1
         self._song_number = 0
+        self._current_song = None
         self._round = round_info
         self._viewer_revealed = False
         self._clear_viewer_credits()
@@ -727,6 +736,7 @@ class Controller:
             self.history.clear()
             self._round_number = 1
             self._song_number = 0
+            self._current_song = None
             self._round = None
             self._confirmed_playlist = None
             self._viewer_revealed = False
@@ -775,10 +785,9 @@ class Controller:
                     await self._restore_volume()
                 known_track = None
                 if (
-                    self._confirmed_playlist == round_info.playlist and self.history
-                    and self.history[-1].round_number == self._round_number
+                    self._confirmed_playlist == round_info.playlist and self._current_song
                 ):
-                    known_track = self.history[-1].track.id
+                    known_track = self._current_song.track.id
                 self._confirmed_playlist = None
                 logger.debug("Requesting shuffled playlist %r (slot %d)", round_info.name, round_info.slot)
                 status = await self._play_playlist(round_info.playlist, known_track)
@@ -981,7 +990,7 @@ class Controller:
         status = await self._probe()
         track = self._track(status)
         if action == "restart":
-            replay = self.history[-1] if self._song_number and self.history else None
+            replay = self._current_song
             if replay is None or replay.track.id != track.id or self._prepared_track:
                 raise Conflict("The player has already moved to a different song.")
             if self.state == State.PLAYING:
@@ -990,6 +999,9 @@ class Controller:
             await self._begin(status, 0, replay=replay)
             self._transitioned_at = self.clock()
             return
+        prepared = self._prepared_track or (before is not None and self._replaced(before, status))
+        if action == "previous" and self._song_number <= 1 and not prepared:
+            raise Conflict("The round is already at its first song.")
         phase = self.state
         if phase == State.PLAYING:
             self._spend_play_time(self.clock())
@@ -998,7 +1010,7 @@ class Controller:
         if action != "previous":
             self._finish("skipped")
         self.state = State.TRANSITIONING
-        prepared = self._prepared_track or (before is not None and self._replaced(before, status))
+        song_number = None
         if action == "previous":
             original = status
             status = await self._move(action, original)
@@ -1006,9 +1018,10 @@ class Controller:
                 await self._restore_after_previous(original, status, phase)
                 raise Conflict("Spotify stayed on the current song. The round is still active.")
             self._finish("skipped")
+            song_number = self._song_number if prepared else self._song_number - 1
         elif not prepared:
             status = await self._move(action, status)
-        await self._begin(status, self._offset(), reuse_playing=True)
+        await self._begin(status, self._offset(), song_number=song_number, reuse_playing=True)
         self._transitioned_at = self.clock()
 
     async def command(self, action: str, config: Settings | None = None) -> Status:

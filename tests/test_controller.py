@@ -139,8 +139,16 @@ def test_manual_controls_are_serialized():
         assert status.track.id == "2" and status.position == 0 and status.playback_remaining == 10
         assert status.song_number == 2 and status.history_count == 2
         await step(1)
-        assert (await c.command("previous")).track.id == "1"
-        assert [entry.outcome for entry in c.history] == ["skipped", "skipped", "playing"]
+        status = await c.command("previous")
+        assert (status.track.id, status.song_number, status.history_count) == ("1", 1, 2)
+        assert [entry.outcome for entry in c.history] == ["playing", "skipped"]
+        await c.reveal_to_viewers(True, status.round_number, status.song_number)
+        assert c.viewer_status().title == "One"
+        await step(1)
+        with pytest.raises(Conflict, match="already at its first song"):
+            await c.command("previous")
+        next_song = await c.command("next")
+        assert (next_song.track.id, next_song.song_number, next_song.history_count) == ("2", 2, 2)
     asyncio.run(check())
 
 
@@ -151,6 +159,7 @@ def test_unchanged_previous_keeps_current_song_countdown_and_position(monkeypatc
     async def check():
         c, media, _, step, settings = scenario()
         await c.command("start", settings)
+        await c.command("next")
         await step(4)
         if paused:
             await c.command("pause")
@@ -166,10 +175,25 @@ def test_unchanged_previous_keeps_current_song_countdown_and_position(monkeypatc
             await c.command("previous")
         result = c.status()
         assert result.state == (State.PAUSED if paused else State.PLAYING)
-        assert (result.song_number, result.playback_remaining, result.position) == (1, 6, 4)
+        assert (result.song_number, result.playback_remaining, result.position) == (2, 6, 4)
         assert result.player_state == ("paused" if paused else "playing")
-        assert result.history_count == 1 and c.history[0].outcome == "playing"
+        assert result.history_count == 2 and c.history[1].outcome == "playing"
         assert attempts == [True]
+
+    asyncio.run(check())
+
+
+def test_previous_during_gap_with_next_track_prepared_keeps_song_number():
+    async def check():
+        c, _, _, step, settings = scenario(first=5)
+        await c.command("start", settings)
+        await step(4.9)
+        assert (await step(0.2)).state == State.GAP
+        status = await c.command("previous")
+        assert (status.track.id, status.song_number, status.history_count) == ("1", 1, 1)
+        assert (await step(5.1)).state == State.GAP
+        status = await step(settings.gap)
+        assert (status.track.id, status.song_number, status.history_count) == ("2", 2, 2)
 
     asyncio.run(check())
 

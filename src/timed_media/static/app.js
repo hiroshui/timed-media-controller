@@ -630,7 +630,7 @@ async function refresh() {
         }
       }
     }
-    const nextHistoryKey = `${status.history_count}:${status.state}:${status.round_number}`;
+    const nextHistoryKey = `${status.history_count}:${status.state}:${status.round_number}:${status.song_number}`;
     if (historyKey !== nextHistoryKey) {
       const rows = (await api("/api/history")).slice().reverse();
       if (commandPending) return;
