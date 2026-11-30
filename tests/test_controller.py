@@ -1,8 +1,9 @@
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
-from timed_media.controller import Conflict, Controller, Settings, State
+from timed_media.controller import Conflict, Controller, Round, Settings, State
 from timed_media.media import MediaError, MockMediaBackend, Track
 
 
@@ -140,6 +141,36 @@ def test_manual_controls_are_serialized():
         await step(1)
         assert (await c.command("previous")).track.id == "1"
         assert [entry.outcome for entry in c.history] == ["skipped", "skipped", "playing"]
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_unchanged_previous_keeps_current_song_countdown_and_position(monkeypatch, paused):
+    import timed_media.controller as module
+
+    async def check():
+        c, media, _, step, settings = scenario()
+        await c.command("start", settings)
+        await step(4)
+        if paused:
+            await c.command("pause")
+        attempts = []
+
+        async def same_song():
+            attempts.append(True)
+
+        times = iter(range(0, 60, 4))
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: next(times)))
+        monkeypatch.setattr(media, "previous_track", same_song)
+        with pytest.raises(Conflict, match="Spotify stayed on the current song"):
+            await c.command("previous")
+        result = c.status()
+        assert result.state == (State.PAUSED if paused else State.PLAYING)
+        assert (result.song_number, result.playback_remaining, result.position) == (1, 6, 4)
+        assert result.player_state == ("paused" if paused else "playing")
+        assert result.history_count == 1 and c.history[0].outcome == "playing"
+        assert attempts == [True]
+
     asyncio.run(check())
 
 
@@ -491,6 +522,35 @@ def test_fresh_shuffled_song_at_beginning_does_not_receive_an_extra_play(monkeyp
         result = await controller.start_playlist(plan, settings)
         assert result.state == State.PLAYING
         assert result.song_number == 1 and result.position == 0
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("same_playlist", [False, True])
+def test_shuffle_fallback_is_limited_to_the_confirmed_playlist(monkeypatch, same_playlist):
+    import timed_media.controller as module
+
+    async def check():
+        c, media, _, _, settings = scenario()
+        first = Round(1, "spotify:playlist:" + "A" * 22, "First round", "One line")
+        requested = first if same_playlist else Round(2, "spotify:playlist:" + "B" * 22, "Second round", "One line")
+        started = await c.start_playlist(first, settings)
+        await c.command("stop")
+
+        async def retained_track(_):
+            await media.play()
+
+        times = iter(range(0, 60, 4))
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: next(times)))
+        monkeypatch.setattr(media, "play_playlist", retained_track)
+        if not same_playlist:
+            with pytest.raises(MediaError, match="did not confirm a new song"):
+                await c.start_playlist(requested, settings)
+            assert (await media.get_status()).track.id == started.track.id
+            return
+        next_round = await c.start_playlist(requested, settings)
+        assert next_round.state == State.PLAYING and next_round.round_number == 2
+        assert next_round.song_number == 1 and next_round.track.id != started.track.id
 
     asyncio.run(check())
 

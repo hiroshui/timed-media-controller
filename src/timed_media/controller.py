@@ -149,6 +149,7 @@ class Controller:
         self._round_number = 1
         self._song_number = 0
         self._round: Round | None = None
+        self._confirmed_playlist: str | None = None
         self._viewer_revealed = False
         self._credits_started: float | None = None
         self._credits_display: CreditsDisplay = "hidden"
@@ -398,6 +399,7 @@ class Controller:
             self._spend_play_time(self.clock())
         self._finish("error")
         self.state = State.ERROR
+        self._confirmed_playlist = None
         self.last_error = str(exc)
         self.pause_reason = None
         self._play_remaining = self._gap_remaining = 0
@@ -562,6 +564,8 @@ class Controller:
             if now >= deadline:
                 if restart_at is not None:
                     return after
+                if direction == "previous" and after.track and before.track and after.track.id == before.track.id:
+                    return after
                 raise MediaError("Could not confirm a track change. Check the playlist in the player.")
             await asyncio.sleep(0.12)
 
@@ -591,6 +595,8 @@ class Controller:
         changed = self._replaced(before, status, elapsed)
         near_end = elapsed >= max(0, track.duration - before.position - 0.35)
         if changed:
+            if not near_end:
+                self._confirmed_playlist = None
             if status.state == "playing":
                 status = await self._pause_player()
             self._spend_play_time(now, track.duration - before.position)
@@ -722,6 +728,7 @@ class Controller:
             self._round_number = 1
             self._song_number = 0
             self._round = None
+            self._confirmed_playlist = None
             self._viewer_revealed = False
             self._clear_viewer_credits()
 
@@ -766,10 +773,19 @@ class Controller:
                     await self._stop()
                 else:
                     await self._restore_volume()
-                status = await self._play_playlist(round_info.playlist)
+                known_track = None
+                if (
+                    self._confirmed_playlist == round_info.playlist and self.history
+                    and self.history[-1].round_number == self._round_number
+                ):
+                    known_track = self.history[-1].track.id
+                self._confirmed_playlist = None
+                logger.debug("Requesting shuffled playlist %r (slot %d)", round_info.name, round_info.slot)
+                status = await self._play_playlist(round_info.playlist, known_track)
                 if config is not None:
                     self.config = config
                 await self._begin(status, self._offset(), round_info, reuse_playing=True)
+                self._confirmed_playlist = round_info.playlist
                 self.last_error = None
                 return self.status()
             except MediaError as exc:
@@ -780,12 +796,13 @@ class Controller:
         if isinstance(self.media, PlaylistBackend):
             await self.media.enable_shuffle()
 
-    async def _play_playlist(self, playlist: str) -> PlayerStatus:
+    async def _play_playlist(self, playlist: str, known_track: str | None) -> PlayerStatus:
         assert isinstance(self.media, PlaylistBackend)
         self.state = State.TRANSITIONING
         previous = await self._pause_player()
         previous_id = previous.track.id if previous.track else None
         self._needs_pause = True
+        paused = previous
         for _ in range(2):
             await self.media.play_playlist(playlist)
             deadline = time.monotonic() + 2.25
@@ -801,7 +818,10 @@ class Controller:
                 if time.monotonic() >= deadline:
                     break
                 await asyncio.sleep(0.12)
-            await self._pause_player()
+            paused = await self._pause_player()
+        if known_track and known_track == previous_id and paused.track and paused.track.id == known_track:
+            logger.debug("Spotify retained the same track in the current playlist; advancing once")
+            return await self._move("next", paused)
         raise MediaError("Spotify did not confirm a new song for the selected playlist. Playback is paused.")
 
     async def reset_playlist(
@@ -836,6 +856,7 @@ class Controller:
         if self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
             raise Conflict("A session is already active.")
         self._check_settings(config)
+        self._confirmed_playlist = None
         await self._restore_volume()
         status = await self._probe()
         self._track(status)
@@ -932,6 +953,24 @@ class Controller:
         self._play_remaining = max(0, self.player.track.duration - position)
         self._full_song = True
 
+    async def _restore_after_previous(self, original: PlayerStatus, status: PlayerStatus, phase: State) -> None:
+        track = self._track(original)
+        if status.state == "playing":
+            status = await self._pause_player()
+        if self._track(status).id != track.id:
+            raise MediaError("The selected track changed before Previous could be restored.")
+        if abs(status.position - original.position) > 0.5:
+            await self.media.seek(original.position)
+        if phase == State.PLAYING:
+            await self.media.play()
+            playing = await self._wait_for_playback(True)
+            await self._confirm_position(playing, track.id, original.position)
+        else:
+            if self._track(await self._probe()).id != track.id:
+                raise MediaError("The selected track changed before Previous could be restored.")
+        self._phase_start = self.clock()
+        self.state = phase
+
     async def _manual(self, action: str) -> None:
         if self.state not in {State.PLAYING, State.GAP, State.PAUSED}:
             raise Conflict("Start a session before changing songs.")
@@ -951,12 +990,23 @@ class Controller:
             await self._begin(status, 0, replay=replay)
             self._transitioned_at = self.clock()
             return
-        if self.state == State.PLAYING:
+        phase = self.state
+        if phase == State.PLAYING:
             self._spend_play_time(self.clock())
-        self._finish("skipped")
+        elif phase == State.GAP and action == "previous":
+            self._gap_remaining = self.status().gap_remaining
+        if action != "previous":
+            self._finish("skipped")
         self.state = State.TRANSITIONING
         prepared = self._prepared_track or (before is not None and self._replaced(before, status))
-        if action == "previous" or (action == "next" and not prepared):
+        if action == "previous":
+            original = status
+            status = await self._move(action, original)
+            if self._track(status).id == track.id:
+                await self._restore_after_previous(original, status, phase)
+                raise Conflict("Spotify stayed on the current song. The round is still active.")
+            self._finish("skipped")
+        elif not prepared:
             status = await self._move(action, status)
         await self._begin(status, self._offset(), reuse_playing=True)
         self._transitioned_at = self.clock()
