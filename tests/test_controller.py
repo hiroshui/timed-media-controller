@@ -449,13 +449,13 @@ def test_fresh_shuffled_song_at_beginning_does_not_receive_an_extra_play(monkeyp
     asyncio.run(check())
 
 
-def test_next_ignores_rewound_old_track_until_spotify_reports_new_id(monkeypatch):
+@pytest.mark.parametrize("automatic", [False, True])
+def test_next_ignores_rewound_old_track_until_spotify_reports_new_id(monkeypatch, automatic):
     from dataclasses import replace
 
     async def check():
-        c, media, clock, _, settings = scenario()
+        c, media, clock, step, settings = scenario()
         await c.command("start", settings)
-        clock.now += 5
         original_status = media.get_status
         original_next = media.next_track
         original_pause = media.pause
@@ -485,8 +485,13 @@ def test_next_ignores_rewound_old_track_until_spotify_reports_new_id(monkeypatch
         monkeypatch.setattr(media, "next_track", delayed_next)
         monkeypatch.setattr(media, "get_status", status)
         monkeypatch.setattr(media, "pause", pause)
-        result = await c.command("next")
-        assert stale_seen and pauses == 0
+        if automatic:
+            assert (await step(settings.duration)).state == State.GAP
+            result = await step(settings.gap)
+        else:
+            clock.now += 5
+            result = await c.command("next")
+        assert stale_seen and pauses == int(automatic)
         assert result.state == State.PLAYING
         assert result.track.id == "2" and result.song_number == 2
 
