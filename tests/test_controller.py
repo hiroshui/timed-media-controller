@@ -140,7 +140,7 @@ def test_continue_and_clamped_offset():
     asyncio.run(check())
 
 
-def test_backend_failure_stops_scheduler(monkeypatch):
+def test_backend_failure_stops_scheduler(monkeypatch, caplog):
     async def check():
         c, media, _, step, settings = scenario()
         await c.command("start", settings)
@@ -154,6 +154,7 @@ def test_backend_failure_stops_scheduler(monkeypatch):
         assert c.history[0].outcome == "error"
         assert (await step(100)).history_count == 1
     asyncio.run(check())
+    assert "Playback error in round 1 at song 1 (phase=playing, duration=10s, gap=3s)" in caplog.text
 
 
 def test_waits_for_pause_confirmation(monkeypatch):

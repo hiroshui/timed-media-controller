@@ -5,12 +5,16 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import StrEnum
+import logging
 import time
 from typing import Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .media import MediaBackend, MediaError, PlayerStatus, PlaylistBackend, Track
+
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseModel):
@@ -306,6 +310,7 @@ class Controller:
         return status.track
 
     async def _fail(self, exc: MediaError) -> None:
+        phase = self.state
         if self.state == State.PLAYING:
             self._spend_play_time(self.clock())
         self._finish("error")
@@ -321,6 +326,11 @@ class Controller:
                 self._needs_pause = False
             except MediaError as pause_error:
                 self.last_error += f" Pause also failed: {pause_error}"
+        logger.warning(
+            "Playback error in round %d at song %d (phase=%s, duration=%ds, gap=%ds): %s",
+            self._round_number, self._song_number, phase, self.config.duration, self.config.gap,
+            self.last_error,
+        )
 
     async def _begin(
         self, status: PlayerStatus, position: float | None,
