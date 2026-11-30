@@ -80,9 +80,11 @@ function setPreset(id, value) {
 }
 
 function showSettingsFields() {
-  for (const id of ["duration", "gap"]) {
-    byId(`${id}-custom`).hidden = byId(id).value !== "custom";
-  }
+  const fade = byId("transition").value === "fade";
+  byId("duration-custom").hidden = byId("duration").value !== "custom";
+  byId("gap-field").hidden = fade;
+  byId("gap-custom").hidden = fade || byId("gap").value !== "custom";
+  byId("gap-value").disabled = fade;
   byId("offset-field").hidden = byId("start-mode").value !== "offset";
 }
 
@@ -96,8 +98,13 @@ function currentConfig() {
     }
   }
   const mode = byId("start-mode").value;
+  const fade = byId("transition").value === "fade";
+  const gap = readPreset("gap");
+  const savedGap = playlists[roundSlot.value]?.settings?.gap ?? status?.config.gap ?? 3;
   return {
-    duration: readPreset("duration"), gap: readPreset("gap"),
+    duration: readPreset("duration"),
+    gap: fade && (!Number.isInteger(gap) || gap < 0 || gap > 300) ? savedGap : gap,
+    ...(Object.hasOwn(status?.config ?? {}, "fade") && { fade }),
     start_mode: mode,
     offset: mode === "offset" ? byId("offset").valueAsNumber : (status?.config.offset ?? 30),
   };
@@ -114,7 +121,7 @@ function drawClock() {
   const validDuration = Number.isInteger(pendingDuration) && pendingDuration >= 1 && pendingDuration <= 3600;
   const remaining = ready ? (validDuration ? pendingDuration : status.config.duration)
     : Math.max(0, (gap ? status.gap_remaining : status.playback_remaining) - elapsed);
-  const max = gap ? status.config.gap : status.full_song ? status.track?.duration : status.config.duration;
+  const max = gap ? (status.config.fade ? 0 : status.config.gap) : status.full_song ? status.track?.duration : status.config.duration;
   const seconds = Math.ceil(remaining);
   setText("countdown", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
   setText("timer-label", ready ? "Song duration" : gap ? "Next song in"
@@ -213,6 +220,8 @@ function renderSettings() {
     configKey = nextConfigKey;
     setPreset("duration", config.duration);
     setPreset("gap", config.gap);
+    byId("transition-field").hidden = !Object.hasOwn(config, "fade");
+    byId("transition").value = config.fade ? "fade" : "gap";
     byId("start-mode").value = config.start_mode;
     byId("offset").value = config.offset;
     showSettingsFields();
@@ -692,7 +701,7 @@ for (const button of buttons) {
   });
 }
 
-for (const id of ["duration", "gap", "start-mode"]) {
+for (const id of ["duration", "gap", "transition", "start-mode"]) {
   byId(id).addEventListener("change", showSettingsFields);
 }
 byId("settings-form").addEventListener("input", () => {

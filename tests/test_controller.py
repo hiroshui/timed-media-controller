@@ -44,6 +44,52 @@ def test_start_advance_with_gap():
     asyncio.run(check())
 
 
+def test_fade_replaces_gap_and_restores_player_volume():
+    async def check():
+        c, media, _, step, _ = scenario()
+        await media.set_volume(72)
+        await c.command("start", Settings(duration=10, gap=5, fade=True))
+        await step(8)
+        assert media.volume == 72
+        await step(1)
+        assert media.volume == 36
+        second = await step(1)
+        assert (second.state, second.song_number, second.gap_remaining) == (State.PLAYING, 2, 0)
+        assert media.volume == 0
+        await step(1)
+        assert media.volume == 36
+        await step(1)
+        assert media.volume == 72
+        await step(7)
+        assert media.volume == 36
+        await c.command("pause")
+        assert media.volume == 72
+        await c.command("resume")
+        await step(0.5)
+        assert media.volume == 18
+        await c.command("stop")
+        assert media.volume == 72
+
+    asyncio.run(check())
+
+
+def test_fade_restores_volume_when_advancement_fails(monkeypatch):
+    async def check():
+        c, media, _, step, _ = scenario()
+        await c.command("start", Settings(duration=10, fade=True))
+        await step(9)
+        assert media.volume == 50
+
+        async def fail_next():
+            raise MediaError("Next failed")
+
+        monkeypatch.setattr(media, "next_track", fail_next)
+        assert (await step(1)).state == State.ERROR
+        assert media.volume == 100 and media.state == "paused"
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("action", ["pause", "bingo"])
 def test_pause_freezes_song_and_gap(action):
     async def check():
@@ -464,7 +510,7 @@ def test_playback_logs_confirmed_playlist_switch_and_tracks(caplog):
         asyncio.run(check())
     assert "playlist started: 'First round' (slot 1)" in caplog.text
     assert "playlist switched: 'First round' (slot 1) -> 'Second\\nround' (slot 2)" in caplog.text
-    assert "Round 2 song 1 started: 'Three' — 'Artist' (duration=10s, gap=3s)" in caplog.text
+    assert "Round 2 song 1 started: 'Three' — 'Artist' (duration=10s, gap=3s, fade=False)" in caplog.text
     assert "Round 2 song 1 finished: outcome=completed played=10.00s" in caplog.text
     assert "Round 2 gap after song 1: 3s" in caplog.text
     assert "spotify:playlist:" not in caplog.text

@@ -168,12 +168,13 @@ def test_playlist_backup_round_trip_preserves_active_round_and_disk(tmp_path):
         }
         client.put("/api/playlists/5", json=plan, headers=CONTROL).raise_for_status()
         saved = client.get("/api/playlists/export").json()
-        assert saved == {"version": 1, "playlists": {"5": plan}}
+        normalized = plan | {"settings": plan["settings"] | {"fade": False}}
+        assert saved == {"version": 1, "playlists": {"5": normalized}}
         client.post("/api/playlists/5/start", headers=CONTROL).raise_for_status()
         client.put("/api/playlists/1", json=plan | {"name": "To replace"}, headers=CONTROL).raise_for_status()
         restored = client.put("/api/playlists", json=saved, headers=CONTROL)
-        assert restored.json() == {"5": plan}
-        assert PlaylistStore(store.path).entries[5].model_dump() == plan
+        assert restored.json() == {"5": normalized}
+        assert PlaylistStore(store.path).entries[5].model_dump() == normalized
         assert len(PlaylistStore(store.path).entries) == 1
         assert client.get("/api/status").json()["state"] == "playing"
         assert len(client.get("/api/history").json()) == 1

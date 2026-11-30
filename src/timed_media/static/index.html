@@ -85,15 +85,24 @@
                 <label for="duration-value">Custom duration in seconds</label>
                 <input id="duration-value" type="number" min="1" max="3600" value="30" step="1">
               </div>
-              <label for="gap">Gap between songs</label>
-              <select id="gap">
-                <option value="0">No gap</option><option value="3" selected>3 seconds</option>
-                <option value="5">5 seconds</option><option value="10">10 seconds</option>
-                <option value="custom">Custom</option>
-              </select>
-              <div id="gap-custom" hidden>
-                <label for="gap-value">Custom gap in seconds</label>
-                <input id="gap-value" type="number" min="0" max="300" value="3" step="1">
+              <div id="transition-field" hidden>
+                <label for="transition">Between songs</label>
+                <select id="transition">
+                  <option value="gap">Gap or direct switch</option>
+                  <option value="fade">Fade out and in</option>
+                </select>
+              </div>
+              <div id="gap-field">
+                <label for="gap">Gap between songs</label>
+                <select id="gap">
+                  <option value="0">No gap</option><option value="3" selected>3 seconds</option>
+                  <option value="5">5 seconds</option><option value="10">10 seconds</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <div id="gap-custom" hidden>
+                  <label for="gap-value">Custom gap in seconds</label>
+                  <input id="gap-value" type="number" min="0" max="300" value="3" step="1">
+                </div>
               </div>
               <label for="start-mode">Start position</label>
               <select id="start-mode">

@@ -13,6 +13,8 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 
 Select a saved playlist to edit its song length, gap, and start position. **Apply settings** saves those values to that slot and applies them live when it is the active round. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
+Under **Between songs**, choose **Fade out and in** to replace the configured gap with a Spotify volume fade during automatic transitions. The fade uses up to two seconds at each end, within the usual excerpt length. Songs play in sequence, and Spotify still needs time to switch tracks. Pause, Stop, and turning off the mode restore the saved Spotify volume. Use the Mac as the audio output for this mode. Volume control over Spotify Connect is unverified.
+
 **Start selected playlist** starts the saved playlist shuffled, with its timing. For a session previously started from the current Spotify context without a saved slot, **Apply to current playback** uses the displayed timings in that session.
 
 **Play full song** disables the excerpt cut for the current title. Spotify continues from the current position until the song ends. The normal gap and excerpt duration apply again on the next title.
@@ -22,6 +24,10 @@ Select a saved playlist to edit its song length, gap, and start position. **Appl
 **Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
 
 Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.
+
+### Standalone macOS executable
+
+Run `./scripts/build-macos.sh` on a build Mac with uv. On Apple Silicon it produces `dist/timed-media-controller-arm64`. Copy the executable to the target Mac and launch it from a terminal with `./timed-media-controller-arm64` or `./timed-media-controller-arm64 --lan --log-level info`. The executable bundles Python, dependencies, and the web UI. The target Mac still needs Spotify and macOS Automation permission. The build targets the build Mac's architecture and is for local testing. Public distribution would require a separate signing and notarization workflow.
 
 ## Plan, reset, or switch playlists
 

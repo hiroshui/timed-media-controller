@@ -47,6 +47,17 @@ class PlaylistBackend(MediaBackend, Protocol):
     async def show_playlist(self, playlist: str) -> None: ...
 
 
+@runtime_checkable
+class VolumeBackend(Protocol):
+    async def get_volume(self) -> int: ...
+    async def set_volume(self, volume: int) -> None: ...
+
+
+@runtime_checkable
+class PauseSnapshotBackend(Protocol):
+    async def pause_and_get_status(self) -> PlayerStatus: ...
+
+
 class SpotifyAppleScriptBackend:
     _HEADER = '''if application id "com.spotify.client" is not running then
     error "Open Spotify and select a track first." number 1001
@@ -175,6 +186,9 @@ return playbackState & separator & trackID & separator & trackName & separator &
     async def pause(self) -> None:
         await self._run("pause")
 
+    async def pause_and_get_status(self) -> PlayerStatus:
+        return self.parse_status(await self._run("pause\n" + self._STATUS))
+
     async def next_track(self) -> None:
         await self._run("next track")
 
@@ -186,6 +200,21 @@ return playbackState & separator & trackID & separator & trackName & separator &
             raise MediaError("Seek position must be a finite, nonnegative number.")
         # AppleScript accepts a numeric literal rather than interpolated source text.
         await self._run(f"set player position to {position:.3f}")
+
+    async def get_volume(self) -> int:
+        value = await self._run("get sound volume")
+        try:
+            volume = int(value)
+        except ValueError as exc:
+            raise MediaError("Spotify returned an invalid volume.") from exc
+        if not 0 <= volume <= 100:
+            raise MediaError("Spotify returned an invalid volume.")
+        return volume
+
+    async def set_volume(self, volume: int) -> None:
+        if type(volume) is not int or not 0 <= volume <= 100:
+            raise MediaError("Volume must be an integer from 0 to 100.")
+        await self._run(f"set sound volume to {volume}")
 
 
 class MockMediaBackend:
@@ -204,6 +233,7 @@ class MockMediaBackend:
         self.position = 0.0
         self.state: PlayerState = "paused"
         self.shuffle = False
+        self.volume = 100
         self.updated = clock()
 
     async def get_status(self) -> PlayerStatus:
@@ -248,6 +278,12 @@ class MockMediaBackend:
 
     async def enable_shuffle(self) -> None:
         self.shuffle = True
+
+    async def get_volume(self) -> int:
+        return self.volume
+
+    async def set_volume(self, volume: int) -> None:
+        self.volume = volume
 
     async def play_playlist(self, playlist: str) -> None:
         if not self.tracks:

@@ -98,7 +98,7 @@ class SessionEstimate(BaseModel):
         if title is None or count is None:
             return None
         return cls(
-            seconds=count * config.duration + (count - 1) * config.gap,
+            seconds=count * config.duration + (count - 1) * config.gap_seconds,
             song_count=count, playlist_title=title,
         )
 
