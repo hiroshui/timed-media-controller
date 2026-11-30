@@ -256,6 +256,10 @@ def create_app(
             result.round_number, result.song_number, store.event.credits_message, result.winner,
         )
 
+    @app.post("/api/bingo/credits/{display}")
+    async def show_credits(display: Literal["list", "hidden"], position: RoundPosition) -> Status:
+        return await controller.show_credits(display, position.round_number, position.song_number)
+
     @app.put("/api/event")
     async def save_event(event: EventSettings) -> EventSettings:
         store.save_event(event)

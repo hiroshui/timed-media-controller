@@ -86,3 +86,15 @@ button { background: #d7f88d; color: #202818; font-weight: 680; }
 }
 #viewer-credits-list strong { font-size: clamp(1.1rem, 3.8vw, 2.8rem); }
 #viewer-credits-list span { color: #c4c6cf; font-size: clamp(.9rem, 2vw, 1.4rem); }
+#viewer-played { margin-top: 3vh; text-align: left; }
+#viewer-played-title { color: #facc89; font-size: clamp(1.5rem, 4vw, 2.75rem); }
+#viewer-played-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: .6rem 1.2rem;
+  padding: 0;
+  list-style: none;
+}
+#viewer-played-list li { padding: .55rem 0; border-bottom: 1px solid #353943; overflow-wrap: anywhere; }
+#viewer-played-list strong { display: block; font-size: clamp(1rem, 2vw, 1.45rem); }
+#viewer-played-list span { color: #c4c6cf; }

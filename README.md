@@ -74,7 +74,9 @@ If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Loc
 
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
-Press **BINGO** to pause and check the winning card. Press the same button again, confirm **Sicher beenden?**, and optionally enter the winner. The TV shows the winner and thank-you message for four seconds, then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
+Press **BINGO** to pause and check the winning card. Press the same button again to open **Sicher beenden?**. Enter the winner if desired, then choose **Gewinn bestätigen**. The TV shows the winner and thank-you message for four seconds, then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
+
+Use **Abspann überspringen** on the host dashboard to end the scrolling credits early. After the credits finish or are skipped, **Songliste am TV anzeigen** opens the complete list of played songs from the finished round. The same button hides it again.
 
 Edit **Gästeliste und Abspann** in settings and enter one name per line. Press **Willkommen** to save any changes and display each guest's name for three seconds on the TV. The welcome leaves playback controls and timing as they were.
 

@@ -192,6 +192,15 @@ function render(value) {
   const confirming = "bingo_confirmed" in status && state === "paused" && status.pause_reason === "bingo";
   setText("bingo-label", confirming ? "BINGO bestätigen" : "BINGO");
   setText("bingo-caption", confirming ? "Runde beenden und Abspann zeigen" : "Pause for verification");
+  byId("credits-controls").hidden = !status.bingo_confirmed || !("credits_display" in status);
+  const creditsRolling = status.credits_display === "rolling";
+  const songListShown = status.credits_display === "list";
+  byId("credits-skip").hidden = !creditsRolling;
+  byId("credits-skip").disabled = commandPending;
+  byId("credits-list").hidden = creditsRolling;
+  byId("credits-list").disabled = commandPending;
+  byId("credits-list").dataset.action = `/api/bingo/credits/${songListShown ? "hidden" : "list"}`;
+  setText("credits-list", songListShown ? "Songliste am TV ausblenden" : "Songliste am TV anzeigen");
   renderSettings();
   showMetadata();
   renderPlaylistButtons();
@@ -644,6 +653,31 @@ async function refresh() {
   }
 }
 
+function confirmBingoWinner() {
+  const dialog = byId("bingo-dialog");
+  const field = byId("bingo-winner");
+  field.value = "";
+  return new Promise((resolve) => {
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    const finish = (value) => {
+      events.abort();
+      dialog.close();
+      resolve(value);
+    };
+    dialog.querySelector("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      finish(field.value.trim());
+    }, options);
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finish(null);
+    }, options);
+    byId("bingo-cancel").addEventListener("click", () => finish(null), options);
+    dialog.showModal();
+  });
+}
+
 for (const button of buttons) {
   button.addEventListener("click", async (event) => {
     if (commandPending) return;
@@ -655,13 +689,12 @@ for (const button of buttons) {
     }
     const confirmingBingo = button.id === "bingo" && status && "bingo_confirmed" in status
       && status.state === "paused" && status.pause_reason === "bingo";
-    let winner;
-    if (confirmingBingo && !window.confirm(
-      "Sicher beenden?\n\nDer Gewinn wird bestätigt. Die Playlist endet und der Abspann startet am TV."
-    )) return;
+    let bingoResult;
     if (confirmingBingo) {
-      winner = window.prompt("Wer hat gewonnen? Der Name erscheint im TV-Abspann. (Optional)", "");
+      const { round_number, song_number } = status;
+      const winner = await confirmBingoWinner();
       if (winner === null) return;
+      bingoResult = { round_number, song_number, winner };
     }
     const path = confirmingBingo ? "/api/bingo/confirm" : button.dataset.action;
     if (button.id === "stop" && !window.confirm(
@@ -677,7 +710,8 @@ for (const button of buttons) {
       const manualStart = button.id === "start";
       const continuingRound = button.id === "continue-round";
       const previousTiming = continuingRound ? status.config : null;
-      const body = confirmingBingo ? { round_number: status.round_number, song_number: status.song_number, winner: winner.trim() }
+      const body = confirmingBingo ? bingoResult
+        : button.closest("#credits-controls") ? { round_number: status.round_number, song_number: status.song_number }
         : continuingRound ? { ...previousTiming, start_mode: "continue" }
         : manualStart ? currentConfig() : undefined;
       const next = await api(path, "POST", body);

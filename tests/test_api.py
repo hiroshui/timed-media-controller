@@ -379,7 +379,8 @@ def test_host_can_switch_saved_playlists_from_paused_round_with_total_and_shuffl
         assert [entry["outcome"] for entry in client.get("/api/history").json()] == ["stopped", "playing"]
 
 
-def test_bingo_credits_stop_any_round_and_expire_without_repeating():
+@pytest.mark.parametrize("skip", [False, True])
+def test_bingo_credits_stop_any_round_and_allow_full_list(skip):
     clock = [0.0]
     controller = Controller(MockMediaBackend(clock=lambda: clock[0]), clock=lambda: clock[0])
     host = "127.0.0.1:8765"
@@ -415,11 +416,24 @@ def test_bingo_credits_stop_any_round_and_expire_without_repeating():
         clock[0] += 4
         assert client.get("/api/viewer").json()["credits"]["elapsed"] == 4
         assert client.post("/api/bingo/confirm", json=confirm, headers=CONTROL).status_code == 409
-        clock[0] += 6
+        if skip:
+            skipped = client.post("/api/bingo/credits/hidden", json=confirm, headers=CONTROL).raise_for_status().json()
+            assert skipped["credits_display"] == "hidden"
+        else:
+            clock[0] += 6
         finished = client.get("/api/viewer").json()
         assert finished["credits"] is None and finished["bingo_confirmed"]
+        assert finished["played_list"] is None
+        assert client.post("/api/bingo/credits/list", json=confirm | {"round_number": 2}, headers=CONTROL).status_code == 409
+        listed = client.post("/api/bingo/credits/list", json=confirm, headers=CONTROL).raise_for_status().json()
+        assert listed["credits_display"] == "list"
+        assert client.get("/api/viewer").json()["played_list"] == current["credits"]["songs"]
+        client.post("/api/bingo/credits/hidden", json=confirm, headers=CONTROL).raise_for_status()
+        assert client.get("/api/viewer").json()["played_list"] is None
+        client.post("/api/bingo/credits/list", json=confirm, headers=CONTROL).raise_for_status()
         client.post("/api/playlists/1/start", headers=CONTROL).raise_for_status()
-        assert not client.get("/api/viewer").json()["bingo_confirmed"]
+        next_round = client.get("/api/viewer").json()
+        assert not next_round["bingo_confirmed"] and next_round["played_list"] is None
 
 
 def test_tv_title_and_live_total_are_available_without_revealing_song():

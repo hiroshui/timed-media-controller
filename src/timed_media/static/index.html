@@ -63,6 +63,10 @@
         <button id="bingo" class="bingo" data-action="/api/bingo"><strong id="bingo-label">BINGO</strong>
           <span id="bingo-caption">Pause for verification</span>
         </button>
+        <div id="credits-controls" class="round-actions" hidden>
+          <button id="credits-skip" type="button" data-action="/api/bingo/credits/hidden">Abspann überspringen</button>
+          <button id="credits-list" type="button" data-action="/api/bingo/credits/list">Songliste am TV anzeigen</button>
+        </div>
         <div class="round-actions viewer-controls">
           <button id="viewer-reveal" type="button" class="quiet" disabled>Reveal on TV</button>
           <a href="/viewer" target="_blank" rel="noopener">Open TV view</a>
@@ -211,5 +215,17 @@
       </aside>
     </div>
   </main>
+  <dialog id="bingo-dialog" aria-labelledby="bingo-dialog-title" aria-describedby="bingo-dialog-description">
+    <form method="dialog">
+      <h2 id="bingo-dialog-title">Sicher beenden?</h2>
+      <p id="bingo-dialog-description">Die Runde endet und der Abspann startet am TV.</p>
+      <label class="field-label" for="bingo-winner">Wer hat gewonnen? (optional)</label>
+      <input id="bingo-winner" type="text" maxlength="100" autocomplete="off" autofocus>
+      <div class="round-actions">
+        <button id="bingo-cancel" type="button" value="cancel">Abbrechen</button>
+        <button type="submit" value="confirm" class="primary">Gewinn bestätigen</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

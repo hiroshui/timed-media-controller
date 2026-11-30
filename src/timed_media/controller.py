@@ -46,6 +46,9 @@ class Conflict(RuntimeError):
 
 
 Outcome = Literal["playing", "completed", "skipped", "changed", "stopped", "error"]
+CreditsDisplay = Literal["rolling", "list", "hidden"]
+CREDITS_INTRO_SECONDS = 4
+CREDITS_SONG_SECONDS = 3
 
 
 @dataclass
@@ -90,6 +93,7 @@ class Status(BaseModel):
     history_count: int
     viewer_revealed: bool
     bingo_confirmed: bool
+    credits_display: CreditsDisplay
 
 
 class CreditSong(BaseModel):
@@ -127,6 +131,7 @@ class ViewerStatus(BaseModel):
     artist: str | None = None
     bingo_confirmed: bool = False
     credits: ViewerCredits | None = None
+    played_list: list[CreditSong] | None = None
     welcome: ViewerWelcome | None = None
 
 
@@ -146,6 +151,7 @@ class Controller:
         self._round: Round | None = None
         self._viewer_revealed = False
         self._credits_started: float | None = None
+        self._credits_display: CreditsDisplay = "hidden"
         self._credits_songs: list[CreditSong] = []
         self._credits_intro = ""
         self._credits_winner: str | None = None
@@ -194,7 +200,15 @@ class Controller:
             history_count=len(self.history),
             viewer_revealed=self._viewer_revealed,
             bingo_confirmed=self._credits_started is not None,
+            credits_display=self._visible_credits(),
         )
+
+    def _visible_credits(self) -> CreditsDisplay:
+        if self._credits_display == "rolling" and self._credits_started is not None:
+            duration = CREDITS_INTRO_SECONDS + len(self._credits_songs) * CREDITS_SONG_SECONDS
+            if self.clock() - self._credits_started >= duration:
+                return "hidden"
+        return self._credits_display
 
     def viewer_status(self) -> ViewerStatus:
         status = self.status()
@@ -202,13 +216,12 @@ class Controller:
         track = self.history[-1].track if self._viewer_revealed and self.history else None
         confirmed = self._credits_started is not None
         credits = None
-        if self._credits_started is not None:
-            elapsed = max(0, self.clock() - self._credits_started)
-            if elapsed < 4 + len(self._credits_songs) * 3:
-                credits = ViewerCredits(
-                    elapsed=elapsed, seconds_per_song=3, intro_seconds=4,
-                    intro_text=self._credits_intro, winner=self._credits_winner, songs=self._credits_songs,
-                )
+        if status.credits_display == "rolling" and self._credits_started is not None:
+            credits = ViewerCredits(
+                elapsed=max(0, self.clock() - self._credits_started),
+                seconds_per_song=CREDITS_SONG_SECONDS, intro_seconds=CREDITS_INTRO_SECONDS,
+                intro_text=self._credits_intro, winner=self._credits_winner, songs=self._credits_songs,
+            )
         welcome = None
         if self._welcome_started is not None:
             elapsed = max(0, self.clock() - self._welcome_started)
@@ -222,6 +235,7 @@ class Controller:
             in_gap=in_gap, full_song=status.full_song,
             title=track.title if track else None, artist=track.artist if track else None,
             bingo_confirmed=confirmed, credits=credits, welcome=welcome,
+            played_list=self._credits_songs if status.credits_display == "list" else None,
         )
 
     async def start_welcome(self, guests: list[str]) -> Status:
@@ -230,8 +244,8 @@ class Controller:
                 raise Conflict("The controller is shutting down.")
             if not guests:
                 raise Conflict("Save at least one guest name before starting the welcome.")
-            if self.viewer_status().credits is not None:
-                raise Conflict("Wait until the credits finish.")
+            if self._visible_credits() != "hidden":
+                raise Conflict("Close the bingo display before starting the welcome.")
             self._welcome_guests = list(guests)
             self._welcome_started = self.clock()
             return self.status()
@@ -257,12 +271,26 @@ class Controller:
                 if entry.round_number == self._round_number and entry.played_seconds > 0
             ]
             self._credits_started = self.clock()
+            self._credits_display = "rolling"
             self._credits_intro = intro
             self._credits_winner = winner.strip() or None
             return self.status()
 
+    async def show_credits(
+        self, display: Literal["list", "hidden"], round_number: int, song_number: int,
+    ) -> Status:
+        async with self._lock:
+            if self._credits_started is None or (round_number, song_number) != (self._round_number, self._song_number):
+                raise Conflict("Confirm bingo in the current round before changing the TV display.")
+            self._credits_display = display
+            if display == "list":
+                self._welcome_started = None
+                self._welcome_guests = []
+            return self.status()
+
     def _clear_viewer_credits(self) -> None:
         self._credits_started = None
+        self._credits_display = "hidden"
         self._credits_songs = []
         self._credits_intro = ""
         self._credits_winner = None

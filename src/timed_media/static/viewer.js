@@ -6,6 +6,7 @@ let viewerRequest = null;
 let needsPin = false;
 let credits;
 let creditsFrame = 0;
+let playedListKey = "";
 try { viewerToken = sessionStorage.getItem("timed-media-viewer-token") || ""; } catch {}
 
 function renderViewer(status) {
@@ -20,8 +21,20 @@ function renderViewer(status) {
   const confirmed = status.bingo_confirmed || status.triple_bingo_confirmed;
   viewerElement("state").textContent = confirmed ? "Bingo bestätigt" : stateLabels[status.state];
   viewerElement("login").hidden = true;
-  const welcome = status.credits ? null : status.welcome;
+  const welcome = status.credits || status.played_list ? null : status.welcome;
   viewerElement("welcome").hidden = !welcome;
+  if (status.played_list) {
+    clearCredits();
+    const key = JSON.stringify(status.played_list);
+    if (playedListKey !== key) {
+      fillSongs(viewerElement("played-list"), status.played_list);
+      playedListKey = key;
+    }
+    viewerElement("display").hidden = true;
+    viewerElement("played").hidden = false;
+    return;
+  }
+  viewerElement("played").hidden = true;
   if (status.credits) {
     renderCredits(status);
     return;
@@ -62,19 +75,8 @@ function clearCredits() {
 
 function renderCredits(status) {
   const current = status.credits;
-  const list = viewerElement("credits-list");
   if (!credits || credits.round !== status.round_number) {
-    list.textContent = "";
-    for (const song of current.songs) {
-      const item = document.createElement("li");
-      const title = document.createElement("strong");
-      const artist = document.createElement("span");
-      title.textContent = `${song.number}. ${song.title}`;
-      artist.textContent = song.artist;
-      item.appendChild(title);
-      item.appendChild(artist);
-      list.appendChild(item);
-    }
+    fillSongs(viewerElement("credits-list"), current.songs);
     viewerElement("credits-round").textContent = `Round ${status.round_number} · Played songs`;
     viewerElement("display").hidden = true;
     viewerElement("credits").hidden = false;
@@ -87,6 +89,20 @@ function renderCredits(status) {
   viewerElement("credits-winner").hidden = !current.winner;
   viewerElement("credits-winner").textContent = current.winner ? `Gewonnen hat: ${current.winner}` : "";
   if (!creditsFrame) creditsFrame = requestAnimationFrame(scrollCredits);
+}
+
+function fillSongs(list, songs) {
+  list.textContent = "";
+  for (const song of songs) {
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    const artist = document.createElement("span");
+    title.textContent = `${song.number}. ${song.title}`;
+    artist.textContent = song.artist;
+    item.appendChild(title);
+    item.appendChild(artist);
+    list.appendChild(item);
+  }
 }
 
 function scrollCredits(now) {
@@ -118,6 +134,7 @@ function refreshViewer() {
     }
     viewerElement("display").hidden = true;
     viewerElement("welcome").hidden = true;
+    viewerElement("played").hidden = true;
     clearCredits();
     viewerElement("playlist").textContent = "Music Bingo";
     if (request.status === 401) {

@@ -139,6 +139,18 @@ button:disabled { opacity: .5; cursor: default; }
   letter-spacing: .08em;
 }
 .bingo span { display: block; font-size: .73rem; letter-spacing: 0; margin-top: .08rem; }
+#bingo-dialog {
+  width: min(28rem, calc(100% - 2rem));
+  padding: 1.15rem;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: #22252e;
+  color: inherit;
+}
+#bingo-dialog::backdrop { background: #000a; }
+#bingo-dialog h2 { margin-top: 0; }
+#bingo-winner { width: 100%; }
+#bingo-dialog .round-actions { justify-content: flex-end; margin-top: .8rem; }
 #event-settings { margin-top: .75rem; border-top: 1px solid var(--line); }
 #event-form textarea, #event-form input { display: block; width: 100%; margin-bottom: .55rem; }
 #event-form textarea {
