@@ -449,6 +449,27 @@ def test_fresh_shuffled_song_at_beginning_does_not_receive_an_extra_play(monkeyp
     asyncio.run(check())
 
 
+def test_playback_logs_confirmed_playlist_switch_and_tracks(caplog):
+    from timed_media.controller import Round
+
+    async def check():
+        c, _, _, step, settings = scenario()
+        first = Round(1, "spotify:playlist:" + "A" * 22, "First round", "One line")
+        second = Round(2, "spotify:playlist:" + "B" * 22, "Second\nround", "One line")
+        started = await c.start_playlist(first, settings)
+        await c.start_playlist(second, settings, expected_round=started.round_number)
+        await step(settings.duration)
+
+    with caplog.at_level("DEBUG", logger="timed_media.controller"):
+        asyncio.run(check())
+    assert "playlist started: 'First round' (slot 1)" in caplog.text
+    assert "playlist switched: 'First round' (slot 1) -> 'Second\\nround' (slot 2)" in caplog.text
+    assert "Round 2 song 1 started: 'Three' — 'Artist' (duration=10s, gap=3s)" in caplog.text
+    assert "Round 2 song 1 finished: outcome=completed played=10.00s" in caplog.text
+    assert "Round 2 gap after song 1: 3s" in caplog.text
+    assert "spotify:playlist:" not in caplog.text
+
+
 @pytest.mark.parametrize("automatic", [False, True])
 def test_next_ignores_rewound_old_track_until_spotify_reports_new_id(monkeypatch, automatic):
     from dataclasses import replace

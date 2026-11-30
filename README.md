@@ -91,6 +91,8 @@ Type a key followed by Return. **p** pauses, **r** resumes, **b** pauses for bin
 
 ## Troubleshooting and limits
 
+The launch terminal shows playlist starts and switches, confirmed song starts with artist and timing, and playback failures. The default is `info`. Run `./start.sh --lan --log-level debug` to include gap and song-completion details, or use `--log-level warning` to show warnings and errors only. The supported levels are `debug`, `info`, `warning`, `error`, and `critical`. Playback logs stay in the Mac terminal and include song titles even when the TV hides them.
+
 - Run `./scripts/diagnose-macos.sh` to read Spotify's status, selected track, and timing. Leave Spotify open and select a playable track. If Automation permission is denied, check the terminal's entry in System Settings.
 - An ambiguous track change or failed seek stops the schedule. Check the player and select a track before starting again. Adjacent duplicate tracks are kept when Spotify's position reset makes the transition detectable. Spotify provides a track identifier, and consecutive identical entries at nearly the same position can be indistinguishable. Spotify also provides no reliable playlist-exhaustion signal through this integration.
 - Spotify may start audio when advancing or after a natural track end. The controller confirms track changes and can reuse a song that is already playing at the desired position. Seeking can require an additional pause, and a brief lead-in is possible. The elapsed duration is approximate and depends on Spotify and AppleScript response time.

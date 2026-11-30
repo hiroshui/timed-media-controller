@@ -276,6 +276,10 @@ class Controller:
 
     def _finish(self, outcome: Outcome) -> None:
         if self.entry:
+            logger.debug(
+                "Round %d song %d finished: outcome=%s played=%.2fs",
+                self.entry.round_number, self.entry.number, outcome, self.entry.played_seconds,
+            )
             self.entry.outcome = outcome
             self.entry = None
 
@@ -327,7 +331,7 @@ class Controller:
             except MediaError as pause_error:
                 self.last_error += f" Pause also failed: {pause_error}"
         logger.warning(
-            "Playback error in round %d at song %d (phase=%s, duration=%ds, gap=%ds): %s",
+            "Playback error in round %d at song %d (phase=%s, duration=%ds, gap=%ds): %r",
             self._round_number, self._song_number, phase, self.config.duration, self.config.gap,
             self.last_error,
         )
@@ -356,7 +360,17 @@ class Controller:
             playing = await self._wait_for_playback(True, retry_start=reuse_playing)
         await self._confirm_position(playing, track.id, position)
         if new_round is not None:
+            previous = self._round
             self._new_round(new_round)
+            if previous and (previous.slot, previous.playlist) != (new_round.slot, new_round.playlist):
+                logger.info(
+                    "Round %d playlist switched: %r (slot %d) -> %r (slot %d)",
+                    self._round_number, previous.name, previous.slot, new_round.name, new_round.slot,
+                )
+            else:
+                logger.info(
+                    "Round %d playlist started: %r (slot %d)", self._round_number, new_round.name, new_round.slot,
+                )
         self._clear_viewer_credits()
         if replay is None:
             self._song_number += 1
@@ -380,6 +394,11 @@ class Controller:
         self._phase_start = self.clock()
         self.state = State.PLAYING
         self.pause_reason = None
+        logger.info(
+            "Round %d song %d %s: %r — %r (duration=%ds, gap=%ds)",
+            self._round_number, self._song_number, "restarted" if replay else "started",
+            track.title, track.artist, self.config.duration, self.config.gap,
+        )
 
     async def _confirm_position(
         self, playing: PlayerStatus, track_id: str, position: float | None, tolerance: float = 2,
@@ -470,6 +489,7 @@ class Controller:
         self._gap_remaining = self.config.gap
         self._phase_start = self.clock()
         self.state = State.GAP
+        logger.debug("Round %d gap after song %d: %ds", self._round_number, self._song_number, self.config.gap)
 
     async def _advance(self, status: PlayerStatus) -> None:
         self.state = State.TRANSITIONING

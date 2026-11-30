@@ -5,6 +5,7 @@ import asyncio
 from collections import deque
 from contextlib import asynccontextmanager, suppress
 from ipaddress import ip_address, ip_network
+import logging
 from pathlib import Path
 import re
 import secrets
@@ -386,9 +387,16 @@ def main() -> int:
     parser.add_argument("--mock", action="store_true", help="Use demo tracks")
     parser.add_argument("--lan", action="store_true", help="Enable PIN-protected access on trusted Wi-Fi")
     parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765)
+    parser.add_argument(
+        "--log-level", choices=("debug", "info", "warning", "error", "critical"), default="info",
+        help="Set the terminal log level (default: info)",
+    )
     args = parser.parse_args()
     if not args.mock and sys.platform != "darwin":
         parser.error("Spotify control requires macOS. Use --mock for a demo.")
+    logging.basicConfig(
+        level=args.log_level.upper(), format="%(asctime)s %(levelname)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S",
+    )
     addresses = set()
     if args.lan:
         try:
@@ -431,7 +439,7 @@ def main() -> int:
             Path.cwd() / "playlists", viewer_token=viewer_token, pins=pins,
         ),
         host="0.0.0.0" if args.lan else "127.0.0.1",
-        port=args.port, access_log=False, proxy_headers=False, workers=1,
+        port=args.port, log_level=args.log_level, access_log=False, proxy_headers=False, workers=1,
         timeout_graceful_shutdown=8,
     )
     return 0
