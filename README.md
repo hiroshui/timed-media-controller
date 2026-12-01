@@ -2,6 +2,16 @@
 
 A local macOS controller for timed song excerpts and host-led listening sessions. Pick a playlist in the desktop player, choose how long to play each song, then control the session from your browser or terminal. Audio stays in the player. The browser can close or refresh while the Python process continues the session.
 
+## Screenshots
+
+The host dashboard shows the playback timer, round progress, and playlist settings. These screenshots use the built-in demo tracks.
+
+![Host dashboard during a music bingo round, showing playback controls and playlist settings](docs/screenshots/host-dashboard.png)
+
+| Phone remote during a bingo pause | Read-only TV view during playback |
+| --- | --- |
+| <img src="docs/screenshots/mobile-bingo-pause.png" width="250" alt="Phone remote with the frozen countdown and buttons to resume the song or confirm bingo"> | <img src="docs/screenshots/tv-viewer.png" width="570" alt="TV view with the playlist name, winning pattern, and countdown while the song title is hidden"> |
+
 ## Quick start
 
 Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). Homebrew users can install uv with `brew install uv`. The checkout defaults to Python 3.13 through uv and supports Python 3.11 or newer. The first start may need internet to fetch Python and dependencies. Once installed, the controller can run offline subject to the media player's own connectivity.
@@ -10,6 +20,8 @@ Requires macOS, the Spotify desktop app, and [uv](https://docs.astral.sh/uv/). H
 2. Run `./start.sh` in the repository and open **http://127.0.0.1:8765**. If macOS asks for permission, allow the launching terminal to automate Spotify under **System Settings → Privacy & Security → Automation**.
 3. Pick song duration and gap, then select **Start session**. The default is 30 seconds per song and a 3-second gap. **Continue first song** uses the current position once, then subsequent songs begin at zero. A fixed offset is clamped to leave up to one second of the track available.
 4. Use **BINGO** to pause while checking a card. **Resume song** continues at the saved Spotify position with the remaining excerpt time. **Resume gap** continues a paused gap. **Restart song** plays the same title from zero with a fresh countdown and keeps its song number. **Previous** and **Next** move the song number back and forward when Spotify confirms the change. Confirm **Stop** to end the running session and pause the player. Stop the server with Ctrl+C when finished.
+
+For phone or TV access, start with `./start.sh --lan`. The launch terminal shows the Wi-Fi address and both PINs. The default local-only launch is for the Mac browser and uses no PIN. See [Phone remote](#phone-remote).
 
 Select a saved playlist to edit its song length, gap, and start position. **Apply settings** saves those values to that slot and applies them live when it is the active round. A duration change counts seconds already played in the current song. A gap change counts seconds already waited in the current gap. A paused session stays paused. Start-position changes take effect on the next song.
 
