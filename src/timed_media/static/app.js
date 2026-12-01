@@ -176,6 +176,8 @@ function render(value) {
   byId("start").disabled = commandPending;
   byId("continue-round").hidden = state !== "error" || !song_number || !status.track;
   byId("continue-round").disabled = commandPending;
+  byId("restore-round").hidden = !status.recovery_available;
+  byId("restore-round").disabled = commandPending;
   byId("stop").disabled = commandPending || (!active && state !== "error");
   for (const id of ["previous", "restart", "next", "bingo", "pause", "resume"]) {
     byId(id).disabled = !active || commandPending || state === "transitioning";

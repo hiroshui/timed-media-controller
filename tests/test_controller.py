@@ -45,6 +45,67 @@ def test_start_advance_with_gap():
     asyncio.run(check())
 
 
+def test_round_checkpoint_restores_paused_at_saved_position_and_time(tmp_path):
+    async def check():
+        _, media, clock, _, settings = scenario(duration=30)
+        path = tmp_path / "round-state.json"
+        c = Controller(media, clock, checkpoint_path=path)
+        await c.command("start", settings)
+        clock.now = 12
+        await c.tick()
+        await c.shutdown()
+
+        restored = Controller(media, clock, checkpoint_path=path)
+        restored.load_checkpoint()
+        assert restored.status().recovery_available
+        assert restored.status().state == State.STOPPED
+        assert restored.history[0].played_seconds == 12
+        await media.next_track()
+        with pytest.raises(Conflict, match="Select the saved song"):
+            await restored.command("restore")
+        assert media.state == "playing"
+        await media.previous_track()
+        await media.pause()
+        paused = await restored.command("restore")
+        assert paused.state == State.PAUSED and paused.playback_remaining == 18
+        assert media.state == "paused"
+        clock.now += 20
+        await restored.tick()
+        assert (await restored.command("resume")).position == 12
+        assert restored.status().song_number == 1
+        assert restored.status().playback_remaining == 18
+        await restored.command("stop")
+        reopened = Controller(media, clock, checkpoint_path=path)
+        reopened.load_checkpoint()
+        assert not reopened.status().recovery_available
+        assert reopened.status().history_count == 1
+
+    asyncio.run(check())
+
+
+def test_checkpoint_retains_remaining_gap_and_the_prepared_song(tmp_path):
+    async def check():
+        _, media, clock, _, settings = scenario(first=5, gap=3)
+        path = tmp_path / "round-state.json"
+        c = Controller(media, clock, checkpoint_path=path)
+        await c.command("start", settings)
+        clock.now = 5
+        await c.tick()
+        assert c.status().state == State.GAP
+        clock.now = 6
+        await c.shutdown()
+        reopened = Controller(media, clock, checkpoint_path=path)
+        reopened.load_checkpoint()
+        assert (await reopened.command("restore")).gap_remaining == 2
+        await reopened.command("resume")
+        clock.now = 8
+        await reopened.tick()
+        assert reopened.status().track.id == "2"
+        assert reopened.status().song_number == 2
+
+    asyncio.run(check())
+
+
 def test_fade_replaces_gap_and_restores_player_volume():
     async def check():
         c, media, _, step, _ = scenario()

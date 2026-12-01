@@ -6,6 +6,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from enum import StrEnum
 import logging
+from pathlib import Path
+import tempfile
 import time
 from typing import Callable, Literal
 
@@ -71,6 +73,28 @@ class Round:
     song_total: int | None = None
 
 
+class RecoveryPoint(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    phase: Literal[State.PLAYING, State.GAP]
+    track_id: str
+    position: float = Field(ge=0)
+    remaining: float = Field(ge=0)
+    played: float = Field(ge=0)
+    prepared_track: bool
+    full_song: bool
+
+
+class RoundCheckpoint(BaseModel):
+    version: Literal[1] = 1
+    config: Settings
+    round: Round | None
+    round_number: int = Field(ge=1)
+    history: list[HistoryEntry]
+    current: int | None = Field(ge=0)
+    recovery: RecoveryPoint | None
+
+
 class Status(BaseModel):
     state: State
     player_available: bool
@@ -94,6 +118,7 @@ class Status(BaseModel):
     viewer_revealed: bool
     bingo_confirmed: bool
     credits_display: CreditsDisplay
+    recovery_available: bool
 
 
 class CreditSong(BaseModel):
@@ -136,7 +161,10 @@ class ViewerStatus(BaseModel):
 
 
 class Controller:
-    def __init__(self, media: MediaBackend, clock: Callable[[], float] = time.monotonic):
+    def __init__(
+        self, media: MediaBackend, clock: Callable[[], float] = time.monotonic, *,
+        checkpoint_path: Path | None = None,
+    ):
         self.media = media
         self.clock = clock
         self.config = Settings()
@@ -177,6 +205,105 @@ class Controller:
         self._base_volume: int | None = None
         self._fade_volume: int | None = None
         self._fading_in = False
+        self._checkpoint_path = checkpoint_path
+        self._recovery: RecoveryPoint | None = None
+        self._recovered_track: str | None = None
+        self._next_checkpoint = 0.0
+        self._checkpoint_failed = False
+
+    def load_checkpoint(self) -> None:
+        if self._checkpoint_path is None:
+            return
+        try:
+            saved = RoundCheckpoint.model_validate_json(self._checkpoint_path.read_bytes())
+            current = None if saved.current is None else saved.history[saved.current]
+            if current and current.round_number != saved.round_number:
+                raise ValueError("Current song is from another round")
+            if saved.recovery and (
+                current is None or (saved.recovery.phase == State.PLAYING and saved.recovery.track_id != current.track.id)
+            ):
+                raise ValueError("The saved recovery point does not match the round history")
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, IndexError) as exc:
+            logger.warning("Could not load the saved round: %s", exc)
+            return
+        self.config = saved.config
+        self._round = saved.round
+        self._round_number = saved.round_number
+        self.history = saved.history
+        self._current_song = current
+        self._song_number = current.number if current else 0
+        self._recovery = saved.recovery
+        if current:
+            if current.outcome == "playing":
+                current.outcome = "stopped"
+            self.state = State.STOPPED
+
+    def _save_checkpoint(self, *, force: bool = True) -> None:
+        path = self._checkpoint_path
+        now = self.clock()
+        if path is None or (not force and now < self._next_checkpoint):
+            return
+        self._next_checkpoint = now + 2
+        phase = self._paused_from if self.state == State.PAUSED else self.state
+        if phase in {State.PLAYING, State.GAP} and self._recovered_track is None:
+            status = self.status()
+            if status.track and self._current_song and (
+                phase == State.GAP or status.track.id == self._current_song.track.id
+            ):
+                self._recovery = RecoveryPoint(
+                    phase=phase, track_id=status.track.id,
+                    position=status.position if self._resume_position is None else self._resume_position,
+                    remaining=status.playback_remaining if phase == State.PLAYING else status.gap_remaining,
+                    played=self._played_this_excerpt, prepared_track=self._prepared_track, full_song=self._full_song,
+                )
+        current = next((i for i, entry in enumerate(self.history) if entry is self._current_song), None)
+        pending = None
+        try:
+            checkpoint = RoundCheckpoint(
+                config=self.config, round=self._round, round_number=self._round_number,
+                history=self.history, current=current, recovery=self._recovery,
+            )
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as file:
+                pending = Path(file.name)
+                file.write(checkpoint.model_dump_json())
+            pending.replace(path)
+            self._checkpoint_failed = False
+        except (OSError, ValueError) as exc:
+            if not self._checkpoint_failed:
+                logger.warning("Could not save the round: %s", exc)
+            self._checkpoint_failed = True
+        finally:
+            if pending:
+                with suppress(OSError):
+                    pending.unlink(missing_ok=True)
+
+    async def _restore_round(self) -> None:
+        point = self._recovery
+        if point is None or self._current_song is None or self.state not in {State.STOPPED, State.ERROR}:
+            raise Conflict("There is no interrupted round to restore.")
+        status = await self._probe()
+        if not status.track or status.track.id != point.track_id:
+            raise Conflict("Select the saved song in Spotify before restoring this round.")
+        if status.state == "playing":
+            await self._pause_player()
+            if not self.player or not self.player.track or self.player.track.id != point.track_id:
+                raise Conflict("Spotify changed tracks. Select the saved song and try again.")
+        self._needs_pause = True
+        self._prepared_track = point.prepared_track
+        self._played_this_excerpt = point.played
+        self._full_song = point.full_song
+        self._play_remaining = point.remaining if point.phase == State.PLAYING else 0
+        self._gap_remaining = point.remaining if point.phase == State.GAP else 0
+        self.entry = self._current_song if point.phase == State.PLAYING else None
+        if self.entry:
+            self.entry.outcome = "playing"
+        self._freeze("host", point.phase, point.position)
+        self._recovered_track = point.track_id
+        self._phase_start = self.clock()
+        self.last_error = None
 
     def status(self) -> Status:
         elapsed = self.clock() - self._phase_start
@@ -203,6 +330,7 @@ class Controller:
             viewer_revealed=self._viewer_revealed,
             bingo_confirmed=self._credits_started is not None,
             credits_display=self._visible_credits(),
+            recovery_available=self._recovery is not None and self.state in {State.STOPPED, State.ERROR},
         )
 
     def _visible_credits(self) -> CreditsDisplay:
@@ -276,6 +404,7 @@ class Controller:
             self._credits_display = "rolling"
             self._credits_intro = intro
             self._credits_winner = winner.strip() or None
+            self._save_checkpoint()
             return self.status()
 
     async def show_credits(
@@ -445,6 +574,7 @@ class Controller:
             await self.media.play()
             playing = await self._wait_for_playback(True, retry_start=reuse_playing)
         await self._confirm_position(playing, track.id, position)
+        self._recovered_track = None
         if new_round is not None:
             previous = self._round
             self._new_round(new_round)
@@ -495,12 +625,13 @@ class Controller:
 
     async def _confirm_position(
         self, playing: PlayerStatus, track_id: str, position: float | None, tolerance: float = 2,
+        *, require_playing: bool = True,
     ) -> None:
         deadline = time.monotonic() + 1
         while True:
             if self._track(playing).id != track_id:
                 raise MediaError("The selected track changed during playback. Start again.")
-            if playing.state == "playing" and (
+            if (playing.state == "playing") == require_playing and (
                 position is None or position - tolerance <= playing.position <= position + 2
             ):
                 return
@@ -509,11 +640,12 @@ class Controller:
             await asyncio.sleep(0.08)
             playing = await self._probe()
 
-    def _new_round(self, round_info: Round) -> None:
+    def _new_round(self, round_info: Round | None) -> None:
         if self._song_number:
             self._round_number += 1
         self._song_number = 0
         self._current_song = None
+        self._recovery = None
         self._round = round_info
         self._viewer_revealed = False
         self._clear_viewer_credits()
@@ -648,6 +780,8 @@ class Controller:
         async with self._lock:
             if self._closed or self.state == State.ERROR:
                 return
+            active = self.state in {State.PLAYING, State.GAP, State.PAUSED}
+            before_state = (self.state, self._song_number)
             try:
                 now = self.clock()
                 if self.state in {State.IDLE, State.STOPPED} and now < self._next_probe:
@@ -670,6 +804,11 @@ class Controller:
                     self.last_error = str(exc)
                 else:
                     await self._fail(exc)
+            finally:
+                if active:
+                    changed = before_state != (self.state, self._song_number)
+                    if changed or self.state in {State.PLAYING, State.GAP}:
+                        self._save_checkpoint(force=changed)
 
     async def run(self, interval: float = 0.35) -> None:
         while not self._closed:
@@ -696,6 +835,8 @@ class Controller:
     async def _keep_paused(
         self, before: PlayerStatus | None, status: PlayerStatus,
     ) -> PlayerStatus:
+        if self._recovered_track is not None:
+            return status
         status = await self._update_gap(status, before)
         if self.entry and status.track and (self._prepared_track or status.track.id != self.entry.track.id):
             self._finish("changed")
@@ -727,6 +868,7 @@ class Controller:
                     await self._fail(exc)
                     raise MediaError(self.last_error) from exc
             self.config = config
+            self._save_checkpoint()
             return self.status()
 
     async def clear(self) -> None:
@@ -741,11 +883,14 @@ class Controller:
             self._confirmed_playlist = None
             self._viewer_revealed = False
             self._clear_viewer_credits()
+            self._recovery = None
+            self._save_checkpoint()
 
     async def update_song_total(self, slot: int, playlist: str, total: int | None) -> None:
         async with self._lock:
             if self._round and (self._round.slot, self._round.playlist) == (slot, playlist):
                 self._round = replace(self._round, song_total=total)
+                self._save_checkpoint()
 
     async def show_playlist(self, playlist: str) -> None:
         async with self._lock:
@@ -778,6 +923,7 @@ class Controller:
             try:
                 if use_current:
                     await self._start(config, round_info)
+                    self._save_checkpoint()
                     return self.status()
                 if active:
                     await self._stop()
@@ -796,9 +942,11 @@ class Controller:
                 await self._begin(status, self._offset(), round_info, reuse_playing=True)
                 self._confirmed_playlist = round_info.playlist
                 self.last_error = None
+                self._save_checkpoint()
                 return self.status()
             except MediaError as exc:
                 await self._fail(exc)
+                self._save_checkpoint()
                 raise MediaError(self.last_error) from exc
 
     async def _enable_shuffle(self) -> None:
@@ -854,6 +1002,7 @@ class Controller:
                     self.config = config
                 self._new_round(round_info)
                 self.state = State.STOPPED
+                self._save_checkpoint()
                 return self.status()
             except MediaError as exc:
                 await self._fail(exc)
@@ -865,6 +1014,9 @@ class Controller:
         if self.state not in {State.IDLE, State.STOPPED, State.ERROR}:
             raise Conflict("A session is already active.")
         self._check_settings(config)
+        if self.state == State.STOPPED and self._recovery is not None and new_round is None:
+            self._new_round(None)
+            self._recovery = None
         self._confirmed_playlist = None
         await self._restore_volume()
         status = await self._probe()
@@ -910,6 +1062,21 @@ class Controller:
             raise Conflict("The session is not paused.")
         before = self.player
         status = await self._keep_paused(before, await self._probe())
+        if self._recovered_track is not None:
+            if not status.track or status.track.id != self._recovered_track:
+                raise Conflict("Select the saved song in Spotify before resuming this round.")
+            if status.state == "playing":
+                status = await self._pause_player()
+            target = self._resume_position
+            if not status.track or status.track.id != self._recovered_track:
+                raise Conflict("Spotify changed tracks. Select the saved song and try again.")
+            if target is not None and abs(status.position - target) > 0.5:
+                await self.media.seek(target)
+                await self._confirm_position(
+                    await self._probe(), status.track.id, target, tolerance=0.75, require_playing=False,
+                )
+            self._recovered_track = None
+            status = self.player or status
         track = self._track(status)
         if self._paused_from == State.GAP:
             self.state = State.GAP
@@ -950,6 +1117,8 @@ class Controller:
         self._gap_remaining = self._play_remaining = 0
         self._full_song = False
         self.pause_reason = self.last_error = None
+        self._recovery = None
+        self._recovered_track = None
 
     async def _play_full_song(self) -> None:
         phase = self._paused_from if self.state == State.PAUSED else self.state
@@ -983,6 +1152,8 @@ class Controller:
     async def _manual(self, action: str) -> None:
         if self.state not in {State.PLAYING, State.GAP, State.PAUSED}:
             raise Conflict("Start a session before changing songs.")
+        if self._recovered_track is not None:
+            raise Conflict("Resume the saved round before changing songs.")
         if self.clock() - self._transitioned_at < 0.75:
             raise Conflict("A track change just completed. Try again in a moment.")
         await self._restore_volume()
@@ -1038,6 +1209,8 @@ class Controller:
                         await self._pause("bingo")
                     case "resume":
                         await self._resume()
+                    case "restore":
+                        await self._restore_round()
                     case "full-song":
                         await self._play_full_song()
                     case "stop":
@@ -1048,7 +1221,9 @@ class Controller:
                         raise ValueError(f"Unknown controller action: {action}")
             except MediaError as exc:
                 await self._fail(exc)
+                self._save_checkpoint()
                 raise MediaError(self.last_error) from exc
+            self._save_checkpoint()
             return self.status()
 
     async def shutdown(self) -> None:
@@ -1056,7 +1231,15 @@ class Controller:
             self._closed = True
             with suppress(MediaError):
                 try:
-                    await self._stop()
+                    if self._checkpoint_path is not None:
+                        if self.state in {State.PLAYING, State.GAP}:
+                            await self._pause("host")
+                        if self._current_song is not None or self.history:
+                            self._save_checkpoint()
+                        await self._restore_volume()
+                    else:
+                        await self._stop()
                 except MediaError as exc:
                     await self._fail(exc)
+                    self._save_checkpoint()
                     raise

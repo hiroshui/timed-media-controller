@@ -33,7 +33,9 @@ Under **Between songs**, choose **Fade out and in** to replace the configured ga
 
 **Estimated playlist** appears under the countdown in the dashboard and TV viewer when the current round has a song total. It uses the current playlist's song count, excerpt duration, and gaps between songs. The dashboard can preview the selected playlist while playback is stopped. Extra pauses and full-song overrides add time beyond the estimate.
 
-**Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it. Quitting the server clears session state and history. Saved playlists stay on the Mac.
+**Audience mode** conceals the song and history on that browser tab. **Reveal song** toggles the current song's visibility. Use **Full history** for timestamps, approximate seconds played, and outcomes across all rounds. Stop, then use **Clear history** and confirm to erase it.
+
+The web server saves the round and its history locally in `~/Library/Application Support/Timed Media Controller/round-state.json`. While playback is active it records progress about every two seconds and saves immediately after host actions. After an interruption or restart, select **Restore saved round**. Spotify must have the saved track selected. The round opens paused and waiting for **Resume**, which checks the track again. Explicitly stopping ends recovery for that round and keeps its history. Demo mode keeps history in memory.
 
 Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.
 

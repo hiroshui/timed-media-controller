@@ -123,6 +123,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         with player_ownership(mock):
+            controller.load_checkpoint()
             if seed_dir is not None:
                 store.load_seeds(seed_dir)
             worker = asyncio.create_task(controller.run())
@@ -239,7 +240,7 @@ def create_app(
         return await controller.command("start", config)
 
     @app.post("/api/session/{action}")
-    async def session(action: Literal["pause", "resume", "stop"]) -> Status:
+    async def session(action: Literal["pause", "resume", "restore", "stop"]) -> Status:
         return await controller.command(action)
 
     @app.post("/api/playback/{action}")
@@ -439,7 +440,8 @@ def main() -> int:
         return 1
     uvicorn.run(
         create_app(
-            Controller(media), hosts, token, args.mock, playlists,
+            Controller(media, checkpoint_path=None if args.mock else data / "round-state.json"),
+            hosts, token, args.mock, playlists,
             Path.cwd() / "playlists", viewer_token=viewer_token, pins=pins,
         ),
         host="0.0.0.0" if args.lan else "127.0.0.1",
