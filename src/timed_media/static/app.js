@@ -35,6 +35,7 @@ let preflightPending = false;
 let trackTestPending = false;
 let pairingAddresses = [];
 let tvPinRequest = 0;
+let scannedTvPair = "";
 
 function setText(id, value) {
   const element = byId(id);
@@ -716,7 +717,7 @@ async function refreshAudio(selectDevice = false) {
 }
 
 async function refresh() {
-  if (requestPending || commandPending || waitingForPin) return;
+  if (scannedTvPair || requestPending || commandPending || waitingForPin) return;
   requestPending = true;
   try {
     const slot = roundSlot.value;
@@ -864,6 +865,38 @@ document.addEventListener("visibilitychange", () => {
 byId("preflight-address").addEventListener("change", showPairingAddress);
 byId("preflight-next").addEventListener("click", testTrackChange);
 setInterval(refreshPreflight, 2500);
+
+function openTvApproval() {
+  const pair = /^#pair-tv=([A-Za-z0-9_-]{22})$/.exec(location.hash);
+  if (!pair) return;
+  scannedTvPair = pair[1];
+  byId("tv-pair-approval").hidden = false;
+  byId("tv-pair-approve").hidden = false;
+  setText("tv-pair-message", "Approve the TV where you scanned the code.");
+}
+
+byId("tv-pair-approve").addEventListener("click", async () => {
+  const button = byId("tv-pair-approve");
+  button.disabled = true;
+  try {
+    await api("/api/tv-pair/approve", "POST", { pair_id: scannedTvPair });
+    setText("tv-pair-message", "TV approved. The viewer will open on the TV.");
+    button.hidden = true;
+  } catch (error) {
+    setText("tv-pair-message", waitingForPin ? "Sign in as host, then tap Approve TV again." : error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+byId("tv-pair-close").addEventListener("click", () => {
+  scannedTvPair = "";
+  history.replaceState(null, "", location.pathname + location.search);
+  byId("tv-pair-approval").hidden = true;
+  void refresh();
+});
+window.addEventListener("hashchange", openTvApproval);
+openTvApproval();
 byId("event-form").addEventListener("input", () => {
   eventDirty = true;
   renderEventSettings();

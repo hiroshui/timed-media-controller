@@ -43,6 +43,8 @@ p { margin: .55rem 0; }
 #viewer-artist { min-height: 1.4em; overflow-wrap: anywhere; }
 #viewer-login label { display: block; margin-bottom: .75rem; }
 #viewer-login > div { display: flex; justify-content: center; gap: .55rem; flex-wrap: wrap; }
+#viewer-pairing { margin-top: 1.1rem; }
+#viewer-pair-code { display: block; width: min(38vh, 85vw); height: auto; margin: .8rem auto; image-rendering: pixelated; }
 input, button {
   border: 1px solid #555b69;
   border-radius: .5rem;

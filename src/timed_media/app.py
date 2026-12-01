@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import deque
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 import logging
 from pathlib import Path
@@ -32,7 +33,13 @@ LAN_NETWORKS = tuple(ip_network(block) for block in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
 ))
 LoginRole = Literal["host", "viewer"]
-LOGIN_PATHS = {"/api/auth/host", "/api/auth/viewer"}
+TV_PAIR_START = "/api/tv-pair/start"
+TV_PAIR_CLAIM = "/api/tv-pair/claim"
+TV_PAIR_APPROVE = "/api/tv-pair/approve"
+PAIR_COOKIE = "timed-media-tv-approval"
+LOGIN_PATHS = {"/api/auth/host", "/api/auth/viewer", TV_PAIR_START, TV_PAIR_CLAIM}
+PAIR_TTL = 120
+MAX_TV_PAIRS = 32
 PIN_ATTEMPTS = 5
 PIN_WINDOW_SECONDS = 60
 CLIENT_RECENT_SECONDS = 8
@@ -44,6 +51,26 @@ class PinLogin(BaseModel):
 
 class LoginSession(BaseModel):
     token: str
+
+
+class TVPairID(BaseModel):
+    pair_id: str = Field(pattern=r"^[A-Za-z0-9_-]{22}$")
+
+
+class TVPairClaim(TVPairID):
+    claim: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+
+
+class TVPairSetup(TVPairClaim):
+    qr: list[list[bool]]
+    expires_in: int
+
+
+@dataclass
+class PendingTVPair:
+    claim: str
+    expires: float
+    approved: bool = False
 
 
 class AudioSelection(BaseModel):
@@ -141,6 +168,8 @@ def create_app(
     audio_lock = asyncio.Lock()
     audio: MacAudio | MockAudio | None = MockAudio() if mock else None
     failed_attempts: dict[LoginRole, deque[float]] = {"host": deque(), "viewer": deque()}
+    pending_tv_pairs: dict[str, PendingTVPair] = {}
+    approval_cookie = secrets.token_urlsafe(32)
     phone_seen = tv_seen = float("-inf")
     pairing = []
     if token is not None:
@@ -188,7 +217,10 @@ def create_app(
             required = None if is_login else (
                 (viewer_token or token) if request.url.path == "/api/viewer" else token
             )
-            if required is not None and (
+            can_approve = request.method == "POST" and request.url.path == TV_PAIR_APPROVE and secrets.compare_digest(
+                request.cookies.get(PAIR_COOKIE, "").encode("utf-8"), approval_cookie.encode("ascii"),
+            )
+            if required is not None and not can_approve and (
                 len(authorization) != 1 or not secrets.compare_digest(
                     authorization[0].encode("utf-8"), f"Bearer {required}".encode("ascii")
                 )
@@ -253,7 +285,7 @@ def create_app(
         return PinLogin(pin=pins["viewer"])
 
     @app.post("/api/auth/{role}")
-    async def login(role: LoginRole, credentials: PinLogin) -> LoginSession:
+    async def login(role: LoginRole, credentials: PinLogin, response: Response) -> LoginSession:
         role_token = token if role == "host" else viewer_token
         if pins is None or role not in pins or role_token is None:
             raise HTTPException(404, "PIN sign-in is unavailable.")
@@ -271,7 +303,50 @@ def create_app(
         if not secrets.compare_digest(credentials.pin, pins[role]):
             attempts.append(now)
             raise HTTPException(401, "Incorrect PIN. Check the six digits shown on the Mac.")
+        if role == "host":
+            response.set_cookie(PAIR_COOKIE, approval_cookie, path=TV_PAIR_APPROVE, httponly=True, samesite="strict")
         return LoginSession(token=role_token)
+
+    def find_tv_pair(pair_id: str) -> PendingTVPair:
+        pair = pending_tv_pairs.get(pair_id)
+        if pair is None or pair.expires <= time.monotonic():
+            pending_tv_pairs.pop(pair_id, None)
+            raise HTTPException(404, "This TV pairing code has expired. Generate a new one on the TV.")
+        return pair
+
+    @app.post(TV_PAIR_START)
+    async def start_tv_pair(request: Request) -> TVPairSetup:
+        if token is None or viewer_token is None:
+            raise HTTPException(404, "TV pairing is only available in LAN mode.")
+        authority = request.headers["host"].lower()
+        if not lan_ip(authority.split(":", 1)[0]):
+            raise HTTPException(409, "Open the TV viewer using the Wi-Fi address shown on the Mac.")
+        now = time.monotonic()
+        for key in [key for key, pair in pending_tv_pairs.items() if pair.expires <= now]:
+            del pending_tv_pairs[key]
+        if len(pending_tv_pairs) >= MAX_TV_PAIRS:
+            raise HTTPException(429, "Too many pending TV codes. Wait for them to expire and try again.")
+        pair_id, claim = secrets.token_urlsafe(16), secrets.token_urlsafe(32)
+        pending_tv_pairs[pair_id] = PendingTVPair(claim, now + PAIR_TTL)
+        return TVPairSetup(
+            pair_id=pair_id, claim=claim, qr=qr_matrix(f"http://{authority}/#pair-tv={pair_id}"), expires_in=PAIR_TTL,
+        )
+
+    @app.post(TV_PAIR_APPROVE, status_code=204)
+    async def approve_tv_pair(body: TVPairID) -> Response:
+        find_tv_pair(body.pair_id).approved = True
+        return Response(status_code=204)
+
+    @app.post(TV_PAIR_CLAIM, response_model=LoginSession | None)
+    async def claim_tv_pair(body: TVPairClaim) -> LoginSession | None:
+        pair = find_tv_pair(body.pair_id)
+        if not secrets.compare_digest(pair.claim, body.claim):
+            raise HTTPException(404, "This TV pairing code is invalid.")
+        if not pair.approved:
+            return None
+        del pending_tv_pairs[body.pair_id]
+        assert viewer_token is not None
+        return LoginSession(token=viewer_token)
 
     @app.get("/api/status")
     async def status(preview_slot: Annotated[int | None, Query(ge=1, le=MAX_PLAYLISTS)] = None) -> HostDashboard:

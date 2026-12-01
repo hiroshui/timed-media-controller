@@ -130,6 +130,46 @@ def test_only_host_can_reveal_current_tv_pin():
         assert local.get(path).status_code == 404
 
 
+def test_tv_qr_pair_requires_host_approval_and_a_one_time_claim(monkeypatch):
+    host = "192.168.1.10:8765"
+    base = f"http://{host}"
+    app = create_app(
+        Controller(MockMediaBackend()), {host}, "host-token", mock=True, viewer_token="viewer-token",
+        pins={"host": "123456", "viewer": "012345"},
+    )
+    with TestClient(app, base_url=base, client=("192.168.1.11", 50000)) as tv:
+        assert tv.post("/api/tv-pair/start").status_code == 403
+        setup = tv.post("/api/tv-pair/start", headers=CONTROL).raise_for_status().json()
+        assert setup["qr"] and setup["expires_in"] == 120
+        identity = {"pair_id": setup["pair_id"]}
+        claim = identity | {"claim": setup["claim"]}
+        assert tv.post("/api/tv-pair/claim", json=claim, headers=CONTROL).json() is None
+        assert tv.post("/api/tv-pair/approve", json=identity, headers=CONTROL).status_code == 401
+        viewer_auth = CONTROL | {"Authorization": "Bearer viewer-token"}
+        assert tv.post("/api/tv-pair/approve", json=identity, headers=viewer_auth).status_code == 401
+        with TestClient(app, base_url=base, client=("192.168.1.12", 50000)) as phone:
+            login = phone.post("/api/auth/host", json={"pin": "123456"}, headers=CONTROL).raise_for_status()
+            cookie = login.headers["set-cookie"]
+            assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/tv-pair/approve" in cookie
+            assert phone.get("/api/status").status_code == 401
+            assert phone.post("/api/tv-pair/approve", json=identity).status_code == 403
+            assert phone.post(
+                "/api/tv-pair/approve", json=identity, headers=CONTROL | {"Origin": "http://example.test"}
+            ).status_code == 403
+            assert phone.post("/api/tv-pair/approve", json=identity, headers=CONTROL).status_code == 204
+        wrong = claim | {"claim": "x" * 43}
+        assert tv.post("/api/tv-pair/claim", json=wrong, headers=CONTROL).status_code == 404
+        assert tv.post("/api/tv-pair/claim", json=claim, headers=CONTROL).json() == {"token": "viewer-token"}
+        assert tv.post("/api/tv-pair/claim", json=claim, headers=CONTROL).status_code == 404
+        assert tv.get("/api/viewer", headers=viewer_auth).status_code == 200
+        assert tv.get("/api/status", headers=viewer_auth).status_code == 401
+        monkeypatch.setattr("timed_media.app.PAIR_TTL", 0)
+        expired = tv.post("/api/tv-pair/start", headers=CONTROL).raise_for_status().json()
+        expired_id = {"pair_id": expired["pair_id"]}
+        host_auth = CONTROL | {"Authorization": "Bearer host-token"}
+        assert tv.post("/api/tv-pair/approve", json=expired_id, headers=host_auth).status_code == 404
+
+
 def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
     from timed_media.playlists import PlaylistStore
 

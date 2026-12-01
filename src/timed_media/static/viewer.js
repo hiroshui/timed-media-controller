@@ -7,6 +7,7 @@ let needsPin = false;
 let credits;
 let creditsFrame = 0;
 let playedListKey = "";
+let pairAttempt = 0;
 try { viewerToken = sessionStorage.getItem("timed-media-viewer-token") || ""; } catch {}
 
 function renderViewer(status) {
@@ -140,7 +141,8 @@ function refreshViewer() {
     if (request.status === 401) {
       needsPin = true;
       viewerElement("login").hidden = false;
-      viewerElement("state").textContent = "TV viewer PIN required";
+      viewerElement("pairing").hidden = false;
+      viewerElement("state").textContent = "Pair this TV or enter its PIN";
     } else {
       viewerElement("state").textContent = "Waiting for connection";
     }
@@ -155,6 +157,81 @@ function reconnectViewer() {
   if (staleRequest) staleRequest.abort();
   refreshViewer();
 }
+
+function signInViewer(token) {
+  pairAttempt++;
+  viewerElement("pairing").hidden = true;
+  viewerElement("pair-code").hidden = true;
+  viewerElement("pair-start").disabled = false;
+  viewerElement("pair-start").textContent = "Show phone pairing QR";
+  viewerElement("pair-status").textContent = "";
+  viewerToken = token;
+  try { sessionStorage.setItem("timed-media-viewer-token", viewerToken); } catch {}
+  needsPin = false;
+  refreshViewer();
+}
+
+function tvPairRequest(action, data, complete) {
+  const request = new XMLHttpRequest();
+  request.open("POST", "/api/tv-pair/" + action);
+  request.setRequestHeader("Content-Type", "application/json");
+  request.setRequestHeader("X-Timed-Media-Control", "1");
+  request.timeout = 5000;
+  request.onloadend = () => {
+    let result;
+    try { result = JSON.parse(request.responseText); } catch {}
+    complete(request.status, result);
+  };
+  request.send(JSON.stringify(data));
+}
+
+viewerElement("pair-start").addEventListener("click", () => {
+  const attempt = ++pairAttempt;
+  const button = viewerElement("pair-start");
+  const canvas = viewerElement("pair-code");
+  const note = viewerElement("pair-status");
+  button.disabled = true;
+  canvas.hidden = true;
+  note.textContent = "Preparing pairing code…";
+  tvPairRequest("start", {}, (status, data) => {
+    if (attempt !== pairAttempt) return;
+    button.disabled = false;
+    if (status !== 200 || !data) {
+      note.textContent = (data && typeof data.detail === "string" && data.detail) || "Could not create a TV pairing code.";
+      return;
+    }
+    const { qr, pair_id, claim, expires_in } = data;
+    const end = Date.now() + expires_in * 1000;
+    canvas.width = canvas.height = qr.length * 6;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#000";
+    qr.forEach((row, y) => row.forEach((filled, x) => {
+      if (filled) context.fillRect(x * 6, y * 6, 6, 6);
+    }));
+    canvas.hidden = false;
+    button.textContent = "Show new pairing QR";
+    note.textContent = "Scan with your phone and tap Approve TV. The code lasts two minutes.";
+    const poll = () => {
+      if (attempt !== pairAttempt) return;
+      if (Date.now() >= end) {
+        canvas.hidden = true;
+        note.textContent = "Pairing code expired. Show a new code or enter the TV PIN.";
+        return;
+      }
+      tvPairRequest("claim", { pair_id, claim }, (code, result) => {
+        if (attempt !== pairAttempt) return;
+        if (code === 200 && result && result.token) signInViewer(result.token);
+        else if (code === 404) {
+          canvas.hidden = true;
+          note.textContent = "Pairing code expired. Show a new code or enter the TV PIN.";
+        } else setTimeout(poll, 1000);
+      });
+    };
+    poll();
+  });
+});
 
 viewerElement("login").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -174,10 +251,7 @@ viewerElement("login").addEventListener("submit", (event) => {
     let result;
     try { result = JSON.parse(request.responseText); } catch {}
     if (request.status === 200 && result && result.token) {
-      viewerToken = result.token;
-      try { sessionStorage.setItem("timed-media-viewer-token", viewerToken); } catch {}
-      needsPin = false;
-      refreshViewer();
+      signInViewer(result.token);
       return;
     }
     viewerElement("state").textContent = (result && typeof result.detail === "string" && result.detail)
