@@ -55,7 +55,10 @@ async def run(args: argparse.Namespace, config: Settings) -> int:
                           end="" if interactive else "\n", flush=True)
                     previous = line
                 if interactive and select.select([sys.stdin], [], [], 0)[0]:
-                    key = sys.stdin.readline().strip().lower()
+                    line = sys.stdin.readline()
+                    if not line:
+                        return 0
+                    key = line.strip().lower()
                     if not key:
                         await asyncio.sleep(0.2)
                         continue
@@ -81,11 +84,11 @@ async def run(args: argparse.Namespace, config: Settings) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--duration", type=int, default=30)
-    parser.add_argument("--gap", type=int, default=3)
+    parser.add_argument("--duration", type=int, default=30, help="Seconds played per song (default: 30)")
+    parser.add_argument("--gap", type=int, default=3, help="Seconds between songs (default: 3)")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--offset", type=int)
-    mode.add_argument("--continue-current", action="store_true")
+    mode.add_argument("--offset", type=int, help="Start each song at this many seconds from the beginning")
+    mode.add_argument("--continue-current", action="store_true", help="Start the first song from its current position")
     parser.add_argument("--mock", action="store_true", help="Use simulated media playback")
     parser.add_argument("--status", action="store_true", help="Read player status and exit")
     args = parser.parse_args()

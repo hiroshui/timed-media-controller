@@ -17,7 +17,7 @@ p { margin: .55rem 0; }
   padding: .4em .9em;
   font-size: clamp(.95rem, 2.2vw, 1.5rem);
 }
-#viewer-display, #viewer-login {
+#viewer-display {
   padding: 4vh 4vw;
   margin-top: 3vh;
   border: 1px solid #353943;
@@ -41,11 +41,12 @@ p { margin: .55rem 0; }
 }
 #viewer-title { color: #d7f88d; margin: 3vh 0 .4vh; font-size: clamp(1.5rem, 4vw, 3.75rem); overflow-wrap: anywhere; }
 #viewer-artist { min-height: 1.4em; overflow-wrap: anywhere; }
-#viewer-login label { display: block; margin-bottom: .75rem; }
-#viewer-login > div { display: flex; justify-content: center; gap: .55rem; flex-wrap: wrap; }
-#viewer-pairing { margin-top: 1.1rem; }
+#viewer-pair-preview { text-align: center; }
 #viewer-pair-code { display: block; width: min(38vh, 85vw); height: auto; margin: .8rem auto; image-rendering: pixelated; }
-#viewer-pair-link { color: inherit; display: inline-flex; align-items: center; min-height: 44px; }
+#viewer-pair-link { display: inline-flex; align-items: center; min-height: 44px; }
+#viewer-pin-option { margin-top: 1rem; padding-top: .55rem; border-top: 1px solid #353943; }
+#viewer-pin-option summary { cursor: pointer; min-height: 44px; padding: .6rem 0; }
+.viewer-secondary { background: #292d37; color: inherit; }
 input, button {
   border: 1px solid #555b69;
   border-radius: .5rem;

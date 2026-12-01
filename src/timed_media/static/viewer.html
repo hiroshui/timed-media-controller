@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Music Bingo · TV View</title>
   <link rel="stylesheet" href="/static/viewer.css">
+  <link rel="stylesheet" href="/static/access.css">
   <script defer src="/static/estimate.js"></script>
   <script defer src="/static/viewer.js"></script>
 </head>
@@ -14,19 +15,33 @@
       <h1 id="viewer-playlist">Music Bingo</h1>
       <p id="viewer-state" role="status">Connecting…</p>
     </header>
-    <form id="viewer-login" hidden>
-      <label for="viewer-pin">Enter the six-digit TV viewer PIN shown in the Mac terminal</label>
-      <div>
-        <input id="viewer-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-               autocomplete="off" required>
-        <button type="submit">Open TV view</button>
+    <section id="viewer-access" class="access-panel" aria-labelledby="viewer-access-title" hidden>
+      <h2 id="viewer-access-title">Connect this TV</h2>
+      <p>The TV can follow the round, countdown and credits.</p>
+      <div id="viewer-pairing" hidden>
+        <div class="access-actions">
+          <button id="viewer-pair-start" type="button">Show phone pairing QR</button>
+          <button id="viewer-pair-cancel" class="viewer-secondary" type="button" hidden>Cancel pairing</button>
+        </div>
+        <p id="viewer-pair-status" role="status"></p>
+        <div id="viewer-pair-preview" hidden>
+          <canvas id="viewer-pair-code" role="img" aria-label="Scan this code with your phone" hidden></canvas>
+          <a id="viewer-pair-link" target="_blank" rel="noopener" hidden>Open approval link on this device</a>
+        </div>
       </div>
-    </form>
-    <section id="viewer-pairing" aria-label="Pair with your phone" hidden>
-      <button id="viewer-pair-start" type="button">Show phone pairing QR</button>
-      <canvas id="viewer-pair-code" aria-label="Scan this code with your phone" hidden></canvas>
-      <a id="viewer-pair-link" target="_blank" rel="noopener" hidden>Open approval link on this device</a>
-      <p id="viewer-pair-status" role="status"></p>
+      <details id="viewer-pin-option">
+        <summary>Use TV PIN instead</summary>
+        <form id="viewer-login" hidden>
+          <label for="viewer-pin">TV PIN</label>
+          <p>Find it in the Mac terminal or the host's Preflight check.</p>
+          <div class="access-actions">
+            <input id="viewer-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                   autocomplete="off" required>
+            <button type="submit">Connect TV</button>
+          </div>
+          <p id="viewer-pin-error" class="access-error" role="alert" hidden></p>
+        </form>
+      </details>
     </section>
     <section id="viewer-display" aria-label="Round status" hidden>
       <p id="viewer-round"></p>

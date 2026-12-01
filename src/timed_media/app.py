@@ -217,7 +217,7 @@ def create_app(
             required = None if is_login else (
                 (viewer_token or token) if request.url.path == "/api/viewer" else token
             )
-            can_approve = request.method == "POST" and request.url.path == TV_PAIR_APPROVE and secrets.compare_digest(
+            can_approve = request.method in {"GET", "POST"} and request.url.path == TV_PAIR_APPROVE and secrets.compare_digest(
                 request.cookies.get(PAIR_COOKIE, "").encode("utf-8"), approval_cookie.encode("ascii"),
             )
             if required is not None and not can_approve and (
@@ -335,6 +335,12 @@ def create_app(
     @app.post(TV_PAIR_APPROVE, status_code=204)
     async def approve_tv_pair(body: TVPairID) -> Response:
         find_tv_pair(body.pair_id).approved = True
+        return Response(status_code=204)
+
+    @app.get(TV_PAIR_APPROVE, status_code=204)
+    async def check_tv_pair_approval() -> Response:
+        if token is None or viewer_token is None:
+            raise HTTPException(404, "TV pairing is only available in LAN mode.")
         return Response(status_code=204)
 
     @app.post(TV_PAIR_CLAIM, response_model=LoginSession | None)

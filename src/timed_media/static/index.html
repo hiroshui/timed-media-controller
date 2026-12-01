@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Timed Media Controller</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/access.css">
   <script defer src="/static/estimate.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
@@ -15,23 +16,27 @@
       <span id="connection" class="chip" role="status">Connecting…</span>
     </header>
 
-    <form id="login" class="panel" hidden>
-      <label for="host-pin">Enter the six-digit Host PIN shown in the Mac terminal</label>
-      <div class="form-row">
-        <input id="host-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
-               autocomplete="off" required>
-        <button type="submit">Connect</button>
-      </div>
-    </form>
-    <p class="error" id="error" role="alert" hidden></p>
-    <section id="tv-pair-approval" class="panel" hidden>
-      <h2>Pair a TV</h2>
-      <p id="tv-pair-message" role="status">Approve the TV where you scanned the code.</p>
-      <div class="round-actions">
-        <button id="tv-pair-approve" type="button" class="primary">Approve TV</button>
-        <button id="tv-pair-close" type="button">Back to controls</button>
+    <section id="host-access" class="panel access-panel" aria-labelledby="access-title" hidden>
+      <h2 id="access-title">Sign in as host</h2>
+      <p id="access-description">Enter the six-digit Host PIN shown in the Mac terminal.</p>
+      <form id="login" hidden>
+        <label for="host-pin">Host PIN</label>
+        <div class="access-actions">
+          <input id="host-pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+                 autocomplete="off" required>
+          <button id="access-submit" type="submit" class="primary">Sign in</button>
+        </div>
+        <p id="login-feedback" class="access-error" role="alert" hidden></p>
+      </form>
+      <div id="tv-pair-approval" hidden>
+        <p id="tv-pair-message" role="status"></p>
+        <div class="access-actions">
+          <button id="tv-pair-approve" type="button" class="primary">Approve TV</button>
+          <button id="tv-pair-close" type="button">Cancel</button>
+        </div>
       </div>
     </section>
+    <p class="error" id="error" role="alert" hidden></p>
 
     <div class="dashboard" id="dashboard" hidden>
       <section class="panel playback" aria-label="Playback">
@@ -79,7 +84,10 @@
         </div>
         <div class="round-actions viewer-controls">
           <button id="viewer-reveal" type="button" class="quiet" disabled>Reveal on TV</button>
-          <a href="/viewer" target="_blank" rel="noopener">Open TV view</a>
+          <div class="viewer-links">
+            <a id="open-device-setup" href="#preflight">Connect devices</a>
+            <a href="/viewer" target="_blank" rel="noopener">Open TV view</a>
+          </div>
         </div>
       </section>
 
@@ -160,6 +168,7 @@
             <p id="preflight-output" class="field-help"></p>
             <p id="preflight-clients" class="field-help"></p>
             <div id="preflight-pairing" hidden>
+              <h3>Connect devices</h3>
               <label class="field-label" for="preflight-address">Wi-Fi address</label>
               <select id="preflight-address"></select>
               <div id="pairing-codes">
@@ -244,15 +253,17 @@
       </aside>
     </div>
   </main>
-  <dialog id="bingo-dialog" aria-labelledby="bingo-dialog-title" aria-describedby="bingo-dialog-description">
+  <dialog id="action-dialog" aria-labelledby="action-title" aria-describedby="action-description">
     <form method="dialog">
-      <h2 id="bingo-dialog-title">Sicher beenden?</h2>
-      <p id="bingo-dialog-description">Die Runde endet und der Abspann startet am TV.</p>
-      <label class="field-label" for="bingo-winner">Wer hat gewonnen? (optional)</label>
-      <input id="bingo-winner" type="text" maxlength="100" autocomplete="off" autofocus>
-      <div class="round-actions">
-        <button id="bingo-cancel" type="button" value="cancel">Abbrechen</button>
-        <button type="submit" value="confirm" class="primary">Gewinn bestätigen</button>
+      <h2 id="action-title"></h2>
+      <p id="action-description"></p>
+      <div id="action-input-field" hidden>
+        <label id="action-input-label" class="field-label" for="action-input"></label>
+        <input id="action-input" type="text" maxlength="100" autocomplete="off">
+      </div>
+      <div class="access-actions">
+        <button id="action-cancel" type="button">Cancel</button>
+        <button id="action-confirm" type="submit" class="primary"></button>
       </div>
     </form>
   </dialog>

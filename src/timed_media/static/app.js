@@ -35,7 +35,8 @@ let preflightPending = false;
 let trackTestPending = false;
 let pairingAddresses = [];
 let tvPinRequest = 0;
-let scannedTvPair = "";
+let tvPairFlow = null;
+const tvApprovalPath = "/api/tv-pair/approve";
 
 function setText(id, value) {
   const element = byId(id);
@@ -43,7 +44,7 @@ function setText(id, value) {
 }
 
 function showError() {
-  const message = connectionError || commandError || status?.last_error;
+  const message = !waitingForPin && !tvPairFlow && (connectionError || commandError || status?.last_error);
   byId("error").hidden = !message;
   byId("error").textContent = message || "";
 }
@@ -58,22 +59,21 @@ async function api(path, method = "GET", data) {
     body: data === undefined ? undefined : JSON.stringify(data),
     signal: AbortSignal.timeout(25000),
   });
-  if (response.status === 401) {
+  if (response.status === 401 && path !== tvApprovalPath && path !== "/api/auth/host") {
     hideTvPin();
     waitingForPin = true;
-    byId("login").hidden = false;
-    byId("dashboard").hidden = true;
     setText("connection", "Host PIN required");
     delete byId("connection").dataset.ready;
-    const problem = await response.json().catch(() => ({}));
-    throw new Error(problem.detail || "Enter the six-digit PIN shown on the Mac.");
+    renderHostAccess();
   }
   if (response.status === 204) return;
-  const result = await response.json();
+  const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(Array.isArray(result.detail)
+    const error = new Error(Array.isArray(result.detail)
       ? result.detail.map((error) => `${error.loc.at(-1)}: ${error.msg}`).join(" · ")
       : result.detail || "Request failed.");
+    error.status = response.status;
+    throw error;
   }
   return result;
 }
@@ -328,17 +328,17 @@ function roundFeedback(message) {
   byId("round-feedback").hidden = !message;
 }
 
-function confirmPlaylistAction(action, slot, playlist) {
+async function confirmPlaylistAction(action, slot, playlist) {
   const label = `“${playlist.name}” (slot ${slot})`;
-  const effect = action === "delete" ? "This deletes the saved slot. Played songs remain in history."
+  const deleting = action === "delete";
+  const effect = deleting ? "This deletes the saved slot. Played songs remain in history."
     : "This stops this round and resets its song counter. Played songs remain in Full history.";
-  if (!window.confirm(`${action === "delete" ? "Delete" : "Reset"} ${label}?\n\n${effect}`)) return null;
-  const input = window.prompt(`Type the playlist name exactly to confirm:\n${playlist.name}`);
+  const input = await confirmAction({
+    title: `${deleting ? "Delete" : "Reset"} ${label}?`, description: effect,
+    confirmText: deleting ? "Delete playlist" : "Reset playlist", destructive: true,
+    fieldLabel: `Type “${playlist.name}” to confirm`, expected: playlist.name,
+  });
   if (input === null) return null;
-  if (input !== playlist.name) {
-    roundFeedback("The playlist name did not match. Nothing changed.");
-    return null;
-  }
   return { confirm: input, playlist: playlist.playlist };
 }
 
@@ -351,10 +351,13 @@ async function playlistAction(action) {
   let confirmation;
   const expectedRound = status?.round_number;
   const switching = action === "start" && ["playing", "paused", "gap"].includes(status?.state);
-  if (switching && !window.confirm(`Switch to “${saved?.name}” and start a new round? The previous round stays in history.`)) return;
+  if (switching && await confirmAction({
+    title: `Switch to “${saved?.name}”?`, description: "A new round starts. The previous round stays in history.",
+    confirmText: "Switch and start",
+  }) === null) return;
   if (action === "delete" || action === "reset") {
     if (!saved) return;
-    confirmation = confirmPlaylistAction(action, slot, saved);
+    confirmation = await confirmPlaylistAction(action, slot, saved);
     if (!confirmation) return;
   }
   commandError = "";
@@ -580,7 +583,9 @@ async function refreshPreflight() {
 
 async function testTrackChange() {
   if (trackTestPending || commandPending) return;
-  if (!window.confirm("Test the next track? Spotify may briefly play it before pausing.")) return;
+  if (await confirmAction({
+    title: "Test the next track?", description: "Spotify may briefly play it before pausing.", confirmText: "Test track change",
+  }) === null) return;
   trackTestPending = true;
   byId("preflight-next").disabled = true;
   try {
@@ -663,7 +668,9 @@ async function transferBackup(file) {
     const description = count === 0 ? "This backup is empty. Importing it will clear all saved slots."
       : `This backup contains ${count === 1 ? "1 playlist" : `${count} playlists`} and will replace all saved slots.`;
     const draft = draftDirty || totalDirty ? "\nUnsaved edits in this tab will be discarded." : "";
-    if (!window.confirm(`${description}${draft}\n\nImport this backup?`)) return;
+    if (await confirmAction({
+      title: "Import this backup?", description: description + draft, confirmText: "Replace saved slots", destructive: true,
+    }) === null) return;
     playlists = await api("/api/playlists", "PUT", backup);
     playlistsFetched = performance.now();
     draftDirty = false;
@@ -717,16 +724,15 @@ async function refreshAudio(selectDevice = false) {
 }
 
 async function refresh() {
-  if (scannedTvPair || requestPending || commandPending || waitingForPin) return;
+  if (tvPairFlow || requestPending || commandPending || waitingForPin) return;
   requestPending = true;
   try {
     const slot = roundSlot.value;
     const value = await api(slot ? `/api/status?preview_slot=${encodeURIComponent(slot)}` : "/api/status");
-    if (commandPending) return;
-    byId("login").hidden = true;
-    byId("dashboard").hidden = false;
+    if (commandPending || tvPairFlow) return;
     connectionError = "";
     render(value);
+    renderHostAccess();
     if (!backupPending && performance.now() - playlistsFetched > 2000) {
       const saved = await api("/api/playlists");
       if (commandPending) return;
@@ -761,10 +767,22 @@ async function refresh() {
   }
 }
 
-function confirmBingoWinner() {
-  const dialog = byId("bingo-dialog");
-  const field = byId("bingo-winner");
+function confirmAction({ title, description, confirmText, cancelText = "Cancel", fieldLabel = "", expected, destructive = false }) {
+  const dialog = byId("action-dialog");
+  if (dialog.open) return Promise.resolve(null);
+  const field = byId("action-input");
+  const cancel = byId("action-cancel");
+  const primary = byId("action-confirm");
+  setText("action-title", title);
+  setText("action-description", description);
+  setText("action-cancel", cancelText);
+  setText("action-confirm", confirmText);
+  setText("action-input-label", fieldLabel);
+  primary.classList.toggle("danger", destructive);
+  byId("action-input-field").hidden = !fieldLabel;
+  field.disabled = !fieldLabel;
   field.value = "";
+  field.setCustomValidity("");
   return new Promise((resolve) => {
     const events = new AbortController();
     const options = { signal: events.signal };
@@ -775,14 +793,21 @@ function confirmBingoWinner() {
     };
     dialog.querySelector("form").addEventListener("submit", (event) => {
       event.preventDefault();
-      finish(field.value.trim());
+      if (expected !== undefined && field.value !== expected) {
+        field.setCustomValidity("Enter the exact playlist name to confirm.");
+        field.reportValidity();
+        return;
+      }
+      finish(expected === undefined ? field.value.trim() : field.value);
     }, options);
+    field.addEventListener("input", () => field.setCustomValidity(""), options);
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       finish(null);
     }, options);
-    byId("bingo-cancel").addEventListener("click", () => finish(null), options);
+    cancel.addEventListener("click", () => finish(null), options);
     dialog.showModal();
+    (fieldLabel ? field : cancel).focus();
   });
 }
 
@@ -800,16 +825,25 @@ for (const button of buttons) {
     let bingoResult;
     if (confirmingBingo) {
       const { round_number, song_number } = status;
-      const winner = await confirmBingoWinner();
+      const winner = await confirmAction({
+        title: "Sicher beenden?", description: "Die Runde endet und der Abspann startet am TV.",
+        fieldLabel: "Wer hat gewonnen? (optional)", confirmText: "Gewinn bestätigen", cancelText: "Abbrechen",
+      });
       if (winner === null) return;
       bingoResult = { round_number, song_number, winner };
     }
     const path = confirmingBingo ? "/api/bingo/confirm" : button.dataset.action;
-    if (button.id === "stop" && !window.confirm(
-      "Sind Sie wirklich sicher, dass Sie den laufenden Durchgang stoppen möchten?\n\n"
-      + "Die Wiedergabe wird angehalten. Der bisherige Verlauf bleibt erhalten."
-    )) return;
-    if (button.id === "clear" && !window.confirm("Clear the full playback history?")) return;
+    if (button.id === "stop") {
+      const round = status?.round_number;
+      if (await confirmAction({
+        title: "Stop this round?", description: "Playback pauses. Played songs remain in Full history.",
+        confirmText: "Stop round", destructive: true,
+      }) === null || status?.round_number !== round) return;
+    }
+    if (button.id === "clear" && await confirmAction({
+      title: "Clear playback history?", description: "Played songs and the saved recovery point will be removed.",
+      confirmText: "Clear history", destructive: true,
+    }) === null) return;
     commandError = "";
     commandPending = true;
     const viaKeyboard = event.detail === 0;
@@ -858,6 +892,9 @@ byId("preflight").addEventListener("toggle", () => {
   if (byId("preflight").open) void refreshPreflight();
   else hideTvPin();
 });
+byId("open-device-setup").addEventListener("click", () => {
+  byId("preflight").open = true;
+});
 byId("tv-pin-toggle").addEventListener("click", toggleTvPin);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) hideTvPin();
@@ -866,34 +903,114 @@ byId("preflight-address").addEventListener("change", showPairingAddress);
 byId("preflight-next").addEventListener("click", testTrackChange);
 setInterval(refreshPreflight, 2500);
 
-function openTvApproval() {
-  const pair = /^#pair-tv=([A-Za-z0-9_-]{22})$/.exec(location.hash);
-  if (!pair) return;
-  scannedTvPair = pair[1];
-  byId("tv-pair-approval").hidden = false;
-  byId("tv-pair-approve").hidden = false;
-  setText("tv-pair-message", "Approve the TV where you scanned the code.");
+function loginFeedback(message) {
+  byId("login-feedback").hidden = !message;
+  setText("login-feedback", message);
 }
 
-byId("tv-pair-approve").addEventListener("click", async () => {
-  const button = byId("tv-pair-approve");
-  button.disabled = true;
-  try {
-    await api("/api/tv-pair/approve", "POST", { pair_id: scannedTvPair });
-    setText("tv-pair-message", "TV approved. The viewer will open on the TV.");
-    button.hidden = true;
-  } catch (error) {
-    setText("tv-pair-message", waitingForPin ? "Sign in as host, then tap Approve TV again." : error.message);
-  } finally {
-    button.disabled = false;
+function renderHostAccess() {
+  const stage = tvPairFlow?.stage;
+  const pairing = Boolean(tvPairFlow);
+  const needsLogin = pairing ? stage === "sign-in" : waitingForPin;
+  byId("connection").hidden = pairing;
+  byId("dashboard").hidden = pairing || waitingForPin || !status;
+  byId("host-access").hidden = !pairing && !needsLogin;
+  byId("login").hidden = !needsLogin;
+  byId("tv-pair-approval").hidden = !pairing;
+  byId("host-access").dataset.stage = stage || "sign-in";
+  setText("access-title", stage === "done" ? "TV connected" : pairing ? "Connect your TV" : "Sign in as host");
+  const pairDescription = stage === "done" ? "The TV can now follow the round."
+    : stage === "sign-in" ? "Enter the Host PIN shown in the Mac terminal to approve this TV."
+    : "Give the TV read-only access to the round.";
+  setText("access-description", pairing
+    ? pairDescription
+    : "Enter the six-digit Host PIN shown in the Mac terminal.");
+  setText("access-submit", pairing ? "Sign in and approve" : "Sign in");
+  const approve = byId("tv-pair-approve");
+  approve.hidden = stage !== "approve" && stage !== "approving";
+  approve.disabled = stage === "approving";
+  setText("tv-pair-approve", stage === "approving" ? "Approving…" : "Approve TV");
+  byId("tv-pair-close").disabled = stage === "approving";
+  byId("tv-pair-close").hidden = false;
+  setText("tv-pair-close", stage === "done" ? (token ? "Back to controls" : "Done") : "Cancel");
+  const messages = {
+    checking: "Checking your host sign-in…",
+    approve: "Confirm the TV where you opened the pairing code.",
+    approving: "Connecting the TV…",
+    done: "Return to the TV window to continue.",
+  };
+  setText("tv-pair-message", tvPairFlow?.message || messages[stage] || "");
+  showError();
+}
+
+function setPairStage(flow, stage, message = "") {
+  if (tvPairFlow !== flow) return;
+  flow.stage = stage;
+  flow.message = message;
+  renderHostAccess();
+  if (stage === "sign-in") byId("host-pin").focus();
+  if (stage === "done") byId("tv-pair-close").focus();
+}
+
+function clearPairLink() {
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+function closeTvApproval() {
+  tvPairFlow = null;
+  clearPairLink();
+  loginFeedback("");
+  renderHostAccess();
+  void refresh();
+}
+
+async function openTvApproval() {
+  const match = /^#pair-tv=([A-Za-z0-9_-]{22})$/.exec(location.hash);
+  if (!match) {
+    if (tvPairFlow) closeTvApproval();
+    return;
   }
+  if (tvPairFlow?.id === match[1]) return;
+  const flow = { id: match[1], stage: "checking" };
+  tvPairFlow = flow;
+  loginFeedback("");
+  renderHostAccess();
+  try {
+    await api(tvApprovalPath);
+    setPairStage(flow, "approve");
+  } catch (error) {
+    if (error.status === 401) setPairStage(flow, "sign-in");
+    else if (error.status === 405) setPairStage(flow, "approve");
+    else if (error.status === 404) setPairStage(flow, "problem", error.message);
+    else setPairStage(flow, "approve", "Could not check the sign-in. Try approving again.");
+  }
+}
+
+async function approveTvPair(flow) {
+  setPairStage(flow, "approving");
+  try {
+    await api(tvApprovalPath, "POST", { pair_id: flow.id });
+    if (tvPairFlow !== flow) return;
+    clearPairLink();
+    setPairStage(flow, "done");
+  } catch (error) {
+    if (error.status === 401) setPairStage(flow, "sign-in");
+    else setPairStage(flow, error.status === 404 ? "problem" : "approve", error.message);
+  }
+}
+
+byId("tv-pair-approve").addEventListener("click", () => {
+  if (tvPairFlow?.stage === "approve") void approveTvPair(tvPairFlow);
 });
 
 byId("tv-pair-close").addEventListener("click", () => {
-  scannedTvPair = "";
-  history.replaceState(null, "", location.pathname + location.search);
-  byId("tv-pair-approval").hidden = true;
-  void refresh();
+  if (tvPairFlow?.stage === "done" && !token) {
+    window.close();
+    setText("tv-pair-message", "You can return to the TV window and close this tab.");
+    byId("tv-pair-close").hidden = true;
+    return;
+  }
+  closeTvApproval();
 });
 window.addEventListener("hashchange", openTvApproval);
 openTvApproval();
@@ -906,10 +1023,15 @@ byId("event-form").addEventListener("submit", (event) => {
   void runEventAction(true);
 });
 byId("welcome").addEventListener("click", () => void runEventAction(false));
-roundSlot.addEventListener("change", () => {
-  if (settingsDirty && settingsSlot && !window.confirm("Discard the unapplied timing changes for this playlist?")) {
+roundSlot.addEventListener("change", async () => {
+  if (settingsDirty && settingsSlot) {
+    const next = roundSlot.value;
     roundSlot.value = settingsSlot;
-    return;
+    if (await confirmAction({
+      title: "Discard timing edits?", description: "The playlist keeps its last saved timing.",
+      confirmText: "Discard edits", destructive: true,
+    }) === null) return;
+    roundSlot.value = next;
   }
   draftDirty = false;
   totalDirty = false;
@@ -954,20 +1076,31 @@ byId("login").addEventListener("submit", async (event) => {
   if (submit.disabled) return;
   const input = byId("host-pin");
   const pin = input.value;
+  const flow = tvPairFlow;
   input.value = "";
+  loginFeedback("");
   submit.disabled = true;
+  setText("access-submit", "Signing in…");
   try {
     const session = await api("/api/auth/host", "POST", { pin });
     token = session.token;
     try { sessionStorage.setItem("timed-media-token", token); } catch {}
     waitingForPin = false;
-    void refresh();
+    connectionError = "";
+    if (flow && tvPairFlow === flow) {
+      await approveTvPair(flow);
+    } else {
+      renderHostAccess();
+      void refresh();
+    }
   } catch (error) {
-    connectionError = error.message;
-    showError();
-    input.focus();
+    if (tvPairFlow === flow) {
+      loginFeedback(error.message);
+      input.focus();
+    }
   } finally {
     submit.disabled = false;
+    setText("access-submit", tvPairFlow ? "Sign in and approve" : "Sign in");
   }
 });
 byId("privacy").addEventListener("change", () => {

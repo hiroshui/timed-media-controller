@@ -37,7 +37,7 @@ Under **Between songs**, choose **Fade out and in** to replace the configured ga
 
 The web server saves the round and its history locally in `~/Library/Application Support/Timed Media Controller/round-state.json`. While playback is active it records progress about every two seconds and saves immediately after host actions. After an interruption or restart, select **Restore saved round**. Spotify must have the saved track selected. The round opens paused and waiting for **Resume**, which checks the track again. Explicitly stopping ends recovery for that round and keeps its history. Demo mode keeps history in memory.
 
-Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Bingo-card creation is handled externally.
+Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Use `./start.sh --mock --lan --port 18765` to rehearse phone and TV pairing on a trusted network while the main app stays on its usual port. Bingo-card creation is handled externally.
 
 ### Standalone macOS executable
 
@@ -80,7 +80,7 @@ Create a `playlists/` directory in the repository and drop one or more exported 
 
 Run `./start.sh --lan` on the Mac and keep that terminal open. Join the same Wi-Fi from Safari or Chrome, open the private IPv4 URL printed by the app, and enter the six-digit **Host PIN**. Use the same PIN on the Mac. Your browser stays signed in when you reload the tab. Restarting the server generates new PINs and ends existing sign-ins. If the Mac switches networks, restart the server to pick up the current addresses.
 
-Open **Preflight check** in the host settings to verify player availability, the Mac's selected audio output, and whether a phone remote and TV viewer have checked in recently. In LAN mode the QR codes open the two views. A signed-in host can select **Show TV PIN** and enter that PIN on the TV. The Host PIN is shown in the launch terminal. The optional **Test track change** takes you to the next song and pauses the player. Run it before starting a round, with Spotify already paused. The next song may briefly be audible.
+Use **Connect devices** on the host dashboard to jump to **Preflight check**. It shows player availability, the Mac's selected output, and whether a phone remote and TV viewer have checked in recently. In LAN mode the QR codes open the two views. A signed-in host can select **Show TV PIN** and enter that PIN on the TV. The Host PIN is shown in the launch terminal. The optional **Test track change** takes you to the next song and pauses the player. Run it before starting a round, with Spotify already paused. The next song may briefly be audible.
 
 Use LAN mode only on a trusted local network. It uses plain HTTP, so people who can observe that network can read the PIN and session data. Keep the Host PIN private and use loopback mode for public or guest Wi-Fi. Keep the server off the public internet, including router port forwarding, tunnels, and public proxies. Audience mode is a visual setting. Anyone who signs in with the Host PIN can see the track and control the session.
 
@@ -90,7 +90,7 @@ If Chrome shows `ERR_LOCAL_NETWORK_PERMISSIONS_MISSING`, grant the browser **Loc
 
 Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire TV, open the Internet (Amazon Silk) app and enter the address in its address bar. Use the separate six-digit **TV viewer PIN** printed on the Mac. It grants read-only access to the countdown, round, and winning pattern. On the host dashboard, **Reveal on TV** shows the current song and artist, and **Hide on TV** hides them again. The next song starts hidden. [Amazon Silk on Fire TV](https://digprjsurvey.amazon.com/csad/help/node/TZ6CJ7nVQJW26yiItl)
 
-To pair without typing a PIN on the TV, choose **Show phone pairing QR** on the TV's sign-in screen. Scan it on a phone signed in as host in the same browser and at the same Wi-Fi address, then tap **Approve TV**. The TV signs in with viewer access. The code expires after two minutes and can be used once. If the phone opens a different browser or private tab, sign in as host there before approving.
+Choose **Show phone pairing QR** on the TV's sign-in screen. Scan it in the browser you use for the host dashboard and tap **Approve TV**. If the browser needs the Host PIN, **Sign in and approve** completes both actions. The TV connects automatically with read-only access. The code expires after two minutes and can be used once. **Use TV PIN instead** opens the on-TV PIN form.
 
 To test on one Mac, sign in as host at the Wi-Fi address, open the TV view in another tab, generate the QR code, then select **Open approval link on this device**.
 
@@ -115,7 +115,7 @@ uv run python -m timed_media.cli --duration 30 --gap 3
 uv run python -m timed_media.cli --duration 45 --gap 5 --offset 30
 ```
 
-Type a key followed by Return. **p** pauses, **r** resumes, **b** pauses for bingo, **n** advances, **v** goes back, **s** restarts, and **q** quits. Ctrl+C also pauses playback and exits. Use `--continue-current` to play the first song from its current position.
+Type a key followed by Return. **p** pauses, **r** resumes, **b** pauses for bingo, **n** advances, **v** goes back, **s** restarts, and **q** quits. Ctrl+C or Ctrl+D also pauses playback and exits. Use `--continue-current` to play the first song from its current position. Try the controls without audio using `uv run python -m timed_media.cli --mock`.
 
 ## Troubleshooting and limits
 
@@ -133,9 +133,9 @@ The launch terminal shows playlist starts and switches, confirmed song starts wi
 
 The UI reads `GET /api/status` for the session state, player status, track, position, both countdowns, song number, configuration, and errors. `GET /api/history` returns all played entries in order. `GET /health` checks the HTTP process, and `GET /api/config` returns the current settings.
 
-In LAN mode, send the PIN as a JSON string in the `pin` field to `POST /api/auth/host` or `POST /api/auth/viewer` and use the returned session token as `Authorization: Bearer <token>` for subsequent API requests. Send `X-Timed-Media-Control: 1` with mutations, including sign-in. Set defaults with `PUT /api/config` or pass the same JSON to `POST /api/session/start` to apply settings and start atomically. Accepted fields are `duration` (1–3600 seconds), `gap` (0–300 seconds), `start_mode` (`beginning`, `continue`, or `offset`), and `offset` (0–86400 seconds).
+In LAN mode, send the PIN as a JSON string in the `pin` field to `POST /api/auth/host` or `POST /api/auth/viewer` and use the returned session token as `Authorization: Bearer <token>` for subsequent API requests. Send `X-Timed-Media-Control: 1` with mutations, including sign-in. Set defaults with `PUT /api/config` or pass the same JSON to `POST /api/session/start` to apply settings and start atomically. Accepted fields are `duration` (1–3600 seconds), `gap` (0–300 seconds), `fade` (boolean), `start_mode` (`beginning`, `continue`, or `offset`), and `offset` (0–86400 seconds).
 
-Other POST actions are `/api/session/{pause,resume,stop}`, `/api/playback/{next,previous,restart}`, `/api/bingo`, and `/api/history/clear`. Conflicting actions return HTTP 409, validation errors return 422, and media errors return 503.
+Other POST actions are `/api/session/{pause,resume,restore,stop}`, `/api/playback/{next,previous,restart,full-song}`, `/api/bingo`, and `/api/history/clear`. Conflicting actions return HTTP 409, validation errors return 422, and media errors return 503.
 
 `GET /api/playlists` lists saved slots. `GET /api/playlists/export` returns the versioned JSON backup, and `PUT /api/playlists` validates that format and replaces all saved slots. Use `PUT` or `DELETE /api/playlists/{slot}` to edit one, and `POST /api/playlists/{slot}/{open,start,use-current,reset}` to prepare, begin, or reset a round. Delete and reset require a JSON confirmation with the exact playlist name and URI. The start routes accept the same settings JSON as session start. `GET /api/audio` returns the Mac's output devices and selected device, and `PUT /api/audio` accepts the numeric `device` ID.
 

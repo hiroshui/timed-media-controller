@@ -139,7 +139,7 @@ button:disabled { opacity: .5; cursor: default; }
   letter-spacing: .08em;
 }
 .bingo span { display: block; font-size: .73rem; letter-spacing: 0; margin-top: .08rem; }
-#bingo-dialog {
+#action-dialog {
   width: min(28rem, calc(100% - 2rem));
   padding: 1.15rem;
   border: 1px solid var(--line);
@@ -147,10 +147,12 @@ button:disabled { opacity: .5; cursor: default; }
   background: #22252e;
   color: inherit;
 }
-#bingo-dialog::backdrop { background: #000a; }
-#bingo-dialog h2 { margin-top: 0; }
-#bingo-winner { width: 100%; }
-#bingo-dialog .round-actions { justify-content: flex-end; margin-top: .8rem; }
+#action-dialog::backdrop { background: #000a; }
+#action-dialog h2 { margin-top: 0; }
+#action-description { white-space: pre-line; color: var(--muted); line-height: 1.5; }
+#action-input { width: 100%; }
+#action-dialog .access-actions { justify-content: flex-end; margin-top: 1rem; }
+#action-confirm.danger { background: #ffcbba; border-color: #ffcbba; color: #431e14; }
 #event-settings { margin-top: .75rem; border-top: 1px solid var(--line); }
 #event-form textarea, #event-form input { display: block; width: 100%; margin-bottom: .55rem; }
 #event-form textarea {
@@ -185,7 +187,10 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; accent-colo
 #tv-pin-display { font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
 .round-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
 .viewer-controls { justify-content: space-between; align-items: center; }
-.viewer-controls a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); }
+.viewer-controls a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); font-size: .875rem; }
+.viewer-links { display: flex; flex-wrap: wrap; gap: 0 1rem; }
+#preflight-pairing { padding: .8rem 0; border-top: 1px solid var(--line); }
+#preflight-pairing h3 { margin: 0; font-size: .95rem; }
 .check-label { display: flex; gap: .45rem; align-items: center; min-height: 44px; font-size: .86rem; }
 .history-heading button:not(:disabled):hover { border-color: var(--line); }
 #history-empty { font-size: .87rem; }

@@ -144,6 +144,7 @@ def test_tv_qr_pair_requires_host_approval_and_a_one_time_claim(monkeypatch):
         identity = {"pair_id": setup["pair_id"]}
         claim = identity | {"claim": setup["claim"]}
         assert tv.post("/api/tv-pair/claim", json=claim, headers=CONTROL).json() is None
+        assert tv.get("/api/tv-pair/approve").status_code == 401
         assert tv.post("/api/tv-pair/approve", json=identity, headers=CONTROL).status_code == 401
         viewer_auth = CONTROL | {"Authorization": "Bearer viewer-token"}
         assert tv.post("/api/tv-pair/approve", json=identity, headers=viewer_auth).status_code == 401
@@ -152,6 +153,7 @@ def test_tv_qr_pair_requires_host_approval_and_a_one_time_claim(monkeypatch):
             cookie = login.headers["set-cookie"]
             assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/api/tv-pair/approve" in cookie
             assert phone.get("/api/status").status_code == 401
+            assert phone.get("/api/tv-pair/approve").status_code == 204
             assert phone.post("/api/tv-pair/approve", json=identity).status_code == 403
             assert phone.post(
                 "/api/tv-pair/approve", json=identity, headers=CONTROL | {"Origin": "http://example.test"}

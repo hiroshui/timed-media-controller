@@ -1,0 +1,24 @@
+.access-panel {
+  width: min(100%, 32rem);
+  margin: clamp(1rem, 5vh, 3rem) auto 0;
+  padding: clamp(1.15rem, 4vw, 2rem);
+  border: 1px solid #353943;
+  border-radius: 1rem;
+  background: #1b1e24;
+  text-align: left;
+}
+.access-panel h2 { margin: 0 0 .45rem; font-size: clamp(1.4rem, 4vw, 2rem); overflow-wrap: anywhere; }
+.access-panel p { margin: .55rem 0; color: #bfc2ce; line-height: 1.5; }
+.access-panel [role="status"]:empty { display: none; }
+.access-panel form { margin-top: 1rem; }
+.access-panel label { display: block; margin-bottom: .35rem; font-weight: 650; }
+.access-actions { display: flex; flex-wrap: wrap; gap: .55rem; margin-top: .75rem; align-items: center; }
+.access-actions input { min-width: 7rem; flex: 1; letter-spacing: .12em; }
+.access-actions button, .access-actions a { min-height: 44px; }
+.access-panel a { color: #d7f88d; }
+.access-panel .access-error { color: #ffcbba; }
+.access-panel[data-stage="done"] { border-color: #667951; }
+.access-panel[data-stage="done"] h2 { color: #d7f88d; }
+@media (max-width: 430px) {
+  .access-panel form .access-actions input, .access-panel form .access-actions button { width: 100%; }
+}

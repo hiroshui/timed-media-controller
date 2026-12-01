@@ -8,6 +8,7 @@ let credits;
 let creditsFrame = 0;
 let playedListKey = "";
 let pairAttempt = 0;
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 try { viewerToken = sessionStorage.getItem("timed-media-viewer-token") || ""; } catch {}
 
 function renderViewer(status) {
@@ -21,7 +22,7 @@ function renderViewer(status) {
   renderSessionEstimate(viewerElement("session-estimate"), status.session_estimate);
   const confirmed = status.bingo_confirmed || status.triple_bingo_confirmed;
   viewerElement("state").textContent = confirmed ? "Bingo bestätigt" : stateLabels[status.state];
-  viewerElement("login").hidden = true;
+  viewerElement("access").hidden = true;
   const welcome = status.credits || status.played_list ? null : status.welcome;
   viewerElement("welcome").hidden = !welcome;
   if (status.played_list) {
@@ -60,7 +61,6 @@ function renderViewer(status) {
   viewerElement("title").textContent = confirmed ? "Round complete"
     : status.title || (status.song_number ? "Song hidden" : "Music bingo");
   viewerElement("artist").textContent = status.artist || "";
-  viewerElement("login").hidden = true;
   viewerElement("display").hidden = false;
 }
 
@@ -115,7 +115,10 @@ function scrollCredits(now) {
   const scroll = viewerElement("credits-scroll");
   scroll.hidden = intro;
   const row = viewerElement("credits-list").firstElementChild;
-  if (!intro && row) scroll.scrollTop = row.offsetHeight * (elapsed - credits.intro) / credits.seconds;
+  if (!intro && row) {
+    const advance = (elapsed - credits.intro) / credits.seconds;
+    scroll.scrollTop = row.offsetHeight * (reduceMotion.matches ? Math.floor(advance) : advance);
+  }
   creditsFrame = requestAnimationFrame(scrollCredits);
 }
 
@@ -140,6 +143,7 @@ function refreshViewer() {
     viewerElement("playlist").textContent = "Music Bingo";
     if (request.status === 401) {
       needsPin = true;
+      viewerElement("access").hidden = false;
       viewerElement("login").hidden = false;
       viewerElement("pairing").hidden = false;
       viewerElement("state").textContent = "Pair this TV or enter its PIN";
@@ -159,13 +163,11 @@ function reconnectViewer() {
 }
 
 function signInViewer(token) {
-  pairAttempt++;
+  resetViewerPair();
+  viewerElement("access").hidden = true;
   viewerElement("pairing").hidden = true;
-  viewerElement("pair-code").hidden = true;
-  clearPairLink();
-  viewerElement("pair-start").disabled = false;
-  viewerElement("pair-start").textContent = "Show phone pairing QR";
-  viewerElement("pair-status").textContent = "";
+  viewerElement("pin-option").open = false;
+  viewerElement("state").textContent = "Connecting…";
   viewerToken = token;
   try { sessionStorage.setItem("timed-media-viewer-token", viewerToken); } catch {}
   needsPin = false;
@@ -173,14 +175,26 @@ function signInViewer(token) {
 }
 
 function clearPairLink() {
+  viewerElement("pair-preview").hidden = true;
+  viewerElement("pair-code").hidden = true;
   const link = viewerElement("pair-link");
   link.hidden = true;
   link.removeAttribute("href");
 }
 
-function tvPairRequest(action, data, complete) {
+function resetViewerPair() {
+  pairAttempt++;
+  clearPairLink();
+  viewerElement("pair-start").hidden = false;
+  viewerElement("pair-start").disabled = false;
+  viewerElement("pair-start").textContent = "Show phone pairing QR";
+  viewerElement("pair-cancel").hidden = true;
+  viewerElement("pair-status").textContent = "";
+}
+
+function postViewer(path, data, complete) {
   const request = new XMLHttpRequest();
-  request.open("POST", "/api/tv-pair/" + action);
+  request.open("POST", path);
   request.setRequestHeader("Content-Type", "application/json");
   request.setRequestHeader("X-Timed-Media-Control", "1");
   request.timeout = 5000;
@@ -192,19 +206,41 @@ function tvPairRequest(action, data, complete) {
   request.send(JSON.stringify(data));
 }
 
+function expireViewerPair() {
+  resetViewerPair();
+  viewerElement("pair-start").textContent = "Show new pairing QR";
+  viewerElement("pair-status").textContent = "Pairing code expired. Show a new code or use the TV PIN.";
+}
+
+function pollViewerPair(pair, attempt, end) {
+  if (attempt !== pairAttempt) return;
+  if (Date.now() >= end) {
+    expireViewerPair();
+    return;
+  }
+  postViewer("/api/tv-pair/claim", pair, (code, result) => {
+    if (attempt !== pairAttempt) return;
+    if (code === 200 && result && result.token) signInViewer(result.token);
+    else if (code === 404) expireViewerPair();
+    else setTimeout(() => pollViewerPair(pair, attempt, end), 1000);
+  });
+}
+
 viewerElement("pair-start").addEventListener("click", () => {
   const attempt = ++pairAttempt;
   const button = viewerElement("pair-start");
   const canvas = viewerElement("pair-code");
   const note = viewerElement("pair-status");
   button.disabled = true;
-  canvas.hidden = true;
   clearPairLink();
+  viewerElement("pair-cancel").hidden = false;
+  viewerElement("pin-option").open = false;
   note.textContent = "Preparing pairing code…";
-  tvPairRequest("start", {}, (status, data) => {
+  postViewer("/api/tv-pair/start", {}, (status, data) => {
     if (attempt !== pairAttempt) return;
     button.disabled = false;
     if (status !== 200 || !data) {
+      viewerElement("pair-cancel").hidden = true;
       note.textContent = (data && typeof data.detail === "string" && data.detail) || "Could not create a TV pairing code.";
       return;
     }
@@ -219,31 +255,23 @@ viewerElement("pair-start").addEventListener("click", () => {
       if (filled) context.fillRect(x * 6, y * 6, 6, 6);
     }));
     canvas.hidden = false;
+    viewerElement("pair-preview").hidden = false;
     const link = viewerElement("pair-link");
     link.href = "/#pair-tv=" + encodeURIComponent(pair_id);
     link.hidden = false;
-    button.textContent = "Show new pairing QR";
+    button.hidden = true;
     note.textContent = "Scan with your phone and tap Approve TV. The code lasts two minutes.";
-    const poll = () => {
-      if (attempt !== pairAttempt) return;
-      if (Date.now() >= end) {
-        canvas.hidden = true;
-        clearPairLink();
-        note.textContent = "Pairing code expired. Show a new code or enter the TV PIN.";
-        return;
-      }
-      tvPairRequest("claim", { pair_id, claim }, (code, result) => {
-        if (attempt !== pairAttempt) return;
-        if (code === 200 && result && result.token) signInViewer(result.token);
-        else if (code === 404) {
-          canvas.hidden = true;
-          clearPairLink();
-          note.textContent = "Pairing code expired. Show a new code or enter the TV PIN.";
-        } else setTimeout(poll, 1000);
-      });
-    };
-    poll();
+    pollViewerPair({ pair_id, claim }, attempt, end);
   });
+});
+
+viewerElement("pair-cancel").addEventListener("click", () => {
+  resetViewerPair();
+  viewerElement("pair-start").focus();
+});
+
+viewerElement("pin-option").addEventListener("toggle", () => {
+  if (viewerElement("pin-option").open) resetViewerPair();
 });
 
 viewerElement("login").addEventListener("submit", (event) => {
@@ -253,25 +281,20 @@ viewerElement("login").addEventListener("submit", (event) => {
   const input = viewerElement("pin");
   const pin = input.value;
   input.value = "";
+  const error = viewerElement("pin-error");
+  error.hidden = true;
   submit.disabled = true;
-  const request = new XMLHttpRequest();
-  request.open("POST", "/api/auth/viewer");
-  request.setRequestHeader("Content-Type", "application/json");
-  request.setRequestHeader("X-Timed-Media-Control", "1");
-  request.timeout = 5000;
-  request.onloadend = () => {
+  postViewer("/api/auth/viewer", { pin }, (status, result) => {
     submit.disabled = false;
-    let result;
-    try { result = JSON.parse(request.responseText); } catch {}
-    if (request.status === 200 && result && result.token) {
+    if (status === 200 && result && result.token) {
       signInViewer(result.token);
       return;
     }
-    viewerElement("state").textContent = (result && typeof result.detail === "string" && result.detail)
+    error.textContent = (result && typeof result.detail === "string" && result.detail)
       || "Could not sign in. Check the TV viewer PIN and try again.";
+    error.hidden = false;
     input.focus();
-  };
-  request.send(JSON.stringify({ pin }));
+  });
 });
 setInterval(refreshViewer, 650);
 document.addEventListener("visibilitychange", reconnectViewer);
