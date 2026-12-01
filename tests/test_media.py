@@ -16,6 +16,19 @@ def test_status_parsing():
         SpotifyAppleScriptBackend.parse_status("playing")
 
 
+def test_pause_snapshot_parses_the_prior_player_state(monkeypatch):
+    backend = SpotifyAppleScriptBackend()
+
+    async def read_script(script):
+        assert 'if priorState is "playing" then pause' in script
+        data = "\x1e".join(("paused", "spotify:track:abc", "Title", "Artist", "180000", "10.1"))
+        return "playing\x1f" + data
+
+    monkeypatch.setattr(backend, "_run", read_script)
+    prior, status = asyncio.run(backend.pause_and_get_status())
+    assert prior == "playing" and status.state == "paused" and status.position == 10.1
+
+
 def test_osascript_timeout_kills_and_reaps(monkeypatch):
     class Process:
         returncode = None

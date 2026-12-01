@@ -55,7 +55,7 @@ class VolumeBackend(Protocol):
 
 @runtime_checkable
 class PauseSnapshotBackend(Protocol):
-    async def pause_and_get_status(self) -> PlayerStatus: ...
+    async def pause_and_get_status(self) -> tuple[PlayerState, PlayerStatus]: ...
 
 
 class SpotifyAppleScriptBackend:
@@ -74,11 +74,11 @@ try
     set trackDuration to duration of t as text
     set trackPosition to player position as text
 on error messageText number errorNumber
-    if errorNumber is -1728 or errorNumber is -1700 then return playbackState
+    if errorNumber is -1728 or errorNumber is -1700 then return replyPrefix & playbackState
     error messageText number errorNumber
 end try
 set separator to ASCII character 30
-return playbackState & separator & trackID & separator & trackName & separator & trackArtist & separator & trackDuration & separator & trackPosition'''
+return replyPrefix & playbackState & separator & trackID & separator & trackName & separator & trackArtist & separator & trackDuration & separator & trackPosition'''
 
     def __init__(self, timeout: float = 4.0):
         self.timeout = timeout
@@ -178,7 +178,7 @@ return playbackState & separator & trackID & separator & trackName & separator &
         return PlayerStatus(state, Track(track_id, title, artist, seconds), min(seconds, at))
 
     async def get_status(self) -> PlayerStatus:
-        return self.parse_status(await self._run(self._STATUS))
+        return self.parse_status(await self._run('set replyPrefix to ""\n' + self._STATUS))
 
     async def play(self) -> None:
         await self._run("play")
@@ -186,8 +186,17 @@ return playbackState & separator & trackID & separator & trackName & separator &
     async def pause(self) -> None:
         await self._run("pause")
 
-    async def pause_and_get_status(self) -> PlayerStatus:
-        return self.parse_status(await self._run("pause\n" + self._STATUS))
+    async def pause_and_get_status(self) -> tuple[PlayerState, PlayerStatus]:
+        raw = await self._run(
+            'set priorState to player state as text\n'
+            'if priorState is "playing" then pause\n'
+            'set replyPrefix to priorState & (ASCII character 31)\n'
+            + self._STATUS
+        )
+        prior, separator, after = raw.partition("\x1f")
+        if not separator or prior not in {"playing", "paused", "stopped"}:
+            raise MediaError("Spotify returned an unexpected pause snapshot.")
+        return prior, self.parse_status(after)
 
     async def next_track(self) -> None:
         await self._run("next track")

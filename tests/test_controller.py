@@ -45,6 +45,52 @@ def test_start_advance_with_gap():
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("externally_paused", [False, True])
+def test_timed_pause_skips_the_extra_probe_and_counts_player_position(externally_paused, caplog):
+    async def check():
+        clock = Clock()
+        calls = []
+
+        class DelayedPlayer(MockMediaBackend):
+            async def get_status(self):
+                calls.append("probe")
+                clock.now += 0.4
+                return await super().get_status()
+
+            async def pause_and_get_status(self):
+                calls.append("pause snapshot")
+                clock.now += 0.1
+                prior = self.state
+                await MockMediaBackend.get_status(self)
+                self.state = "paused"
+                clock.now += 0.4
+                return prior, await MockMediaBackend.get_status(self)
+
+        media = DelayedPlayer(clock=clock)
+        controller = Controller(media, clock)
+        await controller.command("start", Settings(duration=10, gap=3, start_mode="continue"))
+        start = clock.now
+        if externally_paused:
+            clock.now = start + 8
+            await MockMediaBackend.get_status(media)
+            media.state = "paused"
+        clock.now = start + 10
+        calls.clear()
+        await controller.tick()
+        assert calls == ["pause snapshot"]
+        if externally_paused:
+            assert controller.status().pause_reason == "spotify"
+            assert controller.status().playback_remaining == pytest.approx(2)
+        else:
+            assert controller.status().state == State.GAP
+            assert controller.history[0].played_seconds == pytest.approx(10.1)
+            assert controller.status().gap_remaining == 3
+            assert "Spotify pause snapshot took 0.50s" in caplog.text
+
+    with caplog.at_level("DEBUG", logger="timed_media.controller"):
+        asyncio.run(check())
+
+
 def test_round_checkpoint_restores_paused_at_saved_position_and_time(tmp_path):
     async def check():
         _, media, clock, _, settings = scenario(duration=30)

@@ -78,6 +78,7 @@ class RecoveryPoint(BaseModel):
 
     phase: Literal[State.PLAYING, State.GAP]
     track_id: str
+    track_title: str | None = None
     position: float = Field(ge=0)
     remaining: float = Field(ge=0)
     played: float = Field(ge=0)
@@ -119,6 +120,7 @@ class Status(BaseModel):
     bingo_confirmed: bool
     credits_display: CreditsDisplay
     recovery_available: bool
+    recovery_track_title: str | None
 
 
 class CreditSong(BaseModel):
@@ -198,6 +200,7 @@ class Controller:
         self._prepared_track = False
         self._needs_pause = False
         self._next_probe = 0.0
+        self._probe_seconds = 0.0
         self._closed = False
         self._transitioned_at = float("-inf")
         self._volume = media if isinstance(media, VolumeBackend) else None
@@ -254,6 +257,7 @@ class Controller:
             ):
                 self._recovery = RecoveryPoint(
                     phase=phase, track_id=status.track.id,
+                    track_title=status.track.title,
                     position=status.position if self._resume_position is None else self._resume_position,
                     remaining=status.playback_remaining if phase == State.PLAYING else status.gap_remaining,
                     played=self._played_this_excerpt, prepared_track=self._prepared_track, full_song=self._full_song,
@@ -331,6 +335,7 @@ class Controller:
             bingo_confirmed=self._credits_started is not None,
             credits_display=self._visible_credits(),
             recovery_available=self._recovery is not None and self.state in {State.STOPPED, State.ERROR},
+            recovery_track_title=self._recovery.track_title if self._recovery is not None else None,
         )
 
     def _visible_credits(self) -> CreditsDisplay:
@@ -453,7 +458,9 @@ class Controller:
             self.entry = None
 
     async def _probe(self) -> PlayerStatus:
+        started = self.clock()
         self.player = await self.media.get_status()
+        self._probe_seconds = self.clock() - started
         return self.player
 
     async def _wait_for_playback(self, playing: bool, *, retry_start: bool = False) -> PlayerStatus:
@@ -472,13 +479,8 @@ class Controller:
                 raise MediaError(f"The media player did not confirm that it could {verb}.")
             await asyncio.sleep(0.08)
 
-    async def _pause_player(self, *, snapshot: bool = False) -> PlayerStatus:
-        if not snapshot or self._pause_snapshot is None:
-            await self.media.pause()
-        else:
-            self.player = await self._pause_snapshot.pause_and_get_status()
-            if self.player.state != "playing":
-                return self.player
+    async def _pause_player(self) -> PlayerStatus:
+        await self.media.pause()
         return await self._wait_for_playback(False)
 
     def _check_settings(self, config: Settings | None) -> None:
@@ -720,6 +722,7 @@ class Controller:
         logger.debug("Round %d gap after song %d: %ds", self._round_number, self._song_number, self.config.gap_seconds)
 
     async def _advance(self, status: PlayerStatus) -> None:
+        started = self.clock()
         self.state = State.TRANSITIONING
         if self.config.fade:
             await self._set_fade(0)
@@ -728,6 +731,47 @@ class Controller:
         await self._begin(status, self._offset(), reuse_playing=True)
         self._fading_in = self.config.fade
         self._transitioned_at = self.clock()
+        logger.debug(
+            "Round %d song %d: track transition took %.2fs after the configured gap",
+            self._round_number, self._song_number, self._transitioned_at - started,
+        )
+
+    def _can_pause_at_deadline(self, status: PlayerStatus | None, now: float) -> bool:
+        return bool(
+            self._pause_snapshot and self.state == State.PLAYING and not self._full_song
+            and status and status.state == "playing" and status.track and self.entry
+            and status.track.id == self.entry.track.id
+            and status.position + max(self._play_remaining, now - self._phase_start) + 1 < status.track.duration
+        )
+
+    async def _end_excerpt(self, before: PlayerStatus) -> None:
+        requested = self.clock()
+        prior_state = before.state
+        if self._pause_snapshot is None:
+            paused = await self._pause_player()
+        else:
+            prior_state, paused = await self._pause_snapshot.pause_and_get_status()
+            self.player = paused
+            if paused.state == "playing":
+                paused = await self._wait_for_playback(False)
+        if paused.track is None:
+            raise MediaError("Playback ended in the media player.")
+        confirmed = self.clock()
+        elapsed = confirmed - self._phase_start
+        changed = self._replaced(before, paused, elapsed)
+        track_remaining = self._track(before).duration - before.position
+        limit = track_remaining if changed else paused.position - before.position
+        self._spend_play_time(confirmed, max(0, limit))
+        if prior_state != "playing" and not changed:
+            self._freeze("spotify", State.PLAYING, max(before.position, paused.position))
+            await self._restore_volume()
+            return
+        external_change = changed and elapsed < track_remaining - 0.35
+        if external_change:
+            self._confirmed_playlist = None
+        self._finish("changed" if external_change else "completed")
+        logger.debug("Spotify pause snapshot took %.2fs", confirmed - requested)
+        self._enter_gap(changed)
 
     async def _update_playing(self, before: PlayerStatus, status: PlayerStatus) -> None:
         track = self._track(before)
@@ -758,14 +802,7 @@ class Controller:
             if self._full_song:
                 self._play_remaining = max(0, track.duration - status.position)
             elif self._play_remaining <= 0:
-                paused = await self._pause_player(snapshot=True)
-                paused_at = self.clock()
-                self._spend_play_time(paused_at)
-                crossed_end = self._replaced(status, paused, paused_at - now)
-                if paused.track is None:
-                    raise MediaError("Playback ended in the media player.")
-                self._finish("completed")
-                self._enter_gap(crossed_end)
+                await self._end_excerpt(status)
             elif self.config.fade:
                 await self._update_fade(max(0, track.duration - status.position))
 
@@ -781,16 +818,20 @@ class Controller:
             if self._closed or self.state == State.ERROR:
                 return
             active = self.state in {State.PLAYING, State.GAP, State.PAUSED}
-            before_state = (self.state, self._song_number)
+            before_state = (self.state, self._song_number, self._paused_from, self._prepared_track)
             try:
                 now = self.clock()
                 if self.state in {State.IDLE, State.STOPPED} and now < self._next_probe:
                     return
                 self._next_probe = now + 2
                 before = self.player
-                status = await self._probe()
-                if self.state == State.PLAYING and before:
-                    await self._update_playing(before, status)
+                if before and self._can_pause_at_deadline(before, now) and now - self._phase_start >= self._play_remaining:
+                    await self._end_excerpt(before)
+                    status = self.player or before
+                else:
+                    status = await self._probe()
+                    if self.state == State.PLAYING and before:
+                        await self._update_playing(before, status)
                 if self.state == State.GAP:
                     status = await self._update_gap(self.player or status, before)
                     if self.status().gap_remaining <= 0:
@@ -806,7 +847,7 @@ class Controller:
                     await self._fail(exc)
             finally:
                 if active:
-                    changed = before_state != (self.state, self._song_number)
+                    changed = before_state != (self.state, self._song_number, self._paused_from, self._prepared_track)
                     if changed or self.state in {State.PLAYING, State.GAP}:
                         self._save_checkpoint(force=changed)
 
@@ -818,6 +859,11 @@ class Controller:
             if status.state in {State.PLAYING, State.GAP} and not status.full_song:
                 remaining = status.playback_remaining if status.state == State.PLAYING else status.gap_remaining
                 delay = min(interval, max(0.01, remaining))
+                if (
+                    not self.config.fade and remaining <= interval + min(self._probe_seconds, 1)
+                    and self._can_pause_at_deadline(self.player, self.clock())
+                ):
+                    delay = max(0.01, remaining)
             await asyncio.sleep(delay)
 
     def _freeze(
@@ -951,7 +997,9 @@ class Controller:
                     self._save_checkpoint()
                     return self.status()
                 if active:
+                    prior_recovery = self._recovery
                     await self._stop()
+                    self._recovery = prior_recovery
                 else:
                     await self._restore_volume()
                 known_track = None

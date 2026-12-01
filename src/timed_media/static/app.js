@@ -141,6 +141,9 @@ function showMetadata() {
   const privacy = byId("privacy").checked;
   const concealed = privacy && revealKey !== trackKey();
   byId("history-panel").hidden = privacy;
+  const savedTrack = status?.recovery_available ? status.recovery_track_title : null;
+  byId("restore-track").hidden = privacy || !savedTrack;
+  setText("restore-track", savedTrack ? `Saved Spotify track · ${savedTrack}` : "");
   byId("reveal").hidden = !privacy || !status?.track;
   byId("reveal").textContent = concealed ? "Reveal song" : "Hide song";
   byId("title").textContent = status?.track ? (concealed ? "Song hidden" : status.track.title)
@@ -546,8 +549,8 @@ async function testTrackChange() {
   trackTestPending = true;
   byId("preflight-next").disabled = true;
   try {
-    const track = await api("/api/preflight/next", "POST");
-    setText("preflight-feedback", `Track changed to ${track.title}. Player paused.`);
+    await api("/api/preflight/next", "POST");
+    setText("preflight-feedback", "Track change confirmed. Player paused.");
   } catch (error) {
     setText("preflight-feedback", error.message);
   } finally {
