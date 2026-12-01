@@ -97,8 +97,14 @@
         <details id="bingo-tools" class="panel">
           <summary>Bingo tools (optional)</summary>
           <form id="card-generator">
-            <label class="field-label" for="card-csv">Load a CSV file (optional)</label>
-            <input id="card-csv" type="file" accept=".csv,text/csv">
+            <label class="field-label" for="card-csv">Load CSV or a Spotify playlist export</label>
+            <input id="card-csv" type="file" accept=".csv,.json,text/csv,application/json">
+            <p class="field-help">For Spotify account data, select a Playlist JSON file from the unzipped download.</p>
+            <div id="spotify-export-options" hidden>
+              <label class="field-label" for="spotify-export-playlist">Playlist from Spotify export</label>
+              <select id="spotify-export-playlist"></select>
+              <button id="spotify-export-use" type="button">Use selected songs</button>
+            </div>
             <label class="field-label" for="card-songs">Songs (one “Title – Artist” per line or CSV with title,artist)</label>
             <textarea id="card-songs" rows="5" maxlength="40000" required></textarea>
             <label class="field-label" for="card-count">Cards</label>

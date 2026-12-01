@@ -5,6 +5,33 @@ let cardsKey = "";
 let callsKey = "";
 let toolsPending = false;
 let toolsChanging = false;
+let spotifyExport = [];
+
+function readSpotifyPlaylists(text) {
+  const playlists = JSON.parse(text.replace(/^\uFEFF/, ""))?.playlists;
+  if (!Array.isArray(playlists)) throw new Error("Choose a Playlist JSON file from your Spotify account data.");
+  const result = [];
+  for (const playlist of playlists) {
+    if (typeof playlist?.name !== "string" || !Array.isArray(playlist.items)) continue;
+    const songs = [];
+    for (const item of playlist.items) {
+      const { trackName, artistName } = item?.track ?? {};
+      if (typeof trackName !== "string" || typeof artistName !== "string") continue;
+      const title = trackName.trim();
+      const artist = artistName.trim();
+      if (title && artist && title.length <= 240 && artist.length <= 240) songs.push([title, artist]);
+    }
+    if (songs.length) result.push({ name: playlist.name, songs, skipped: playlist.items.length - songs.length });
+  }
+  if (!result.length) throw new Error("This export contains no playlists with usable songs.");
+  return result;
+}
+
+function loadCardSongs(text) {
+  const field = byId("card-songs");
+  if (text.length > field.maxLength) throw new Error("This song list is too large. Choose a smaller playlist.");
+  field.value = text;
+}
 
 function cardGrid(songs, size, marks = []) {
   const grid = document.createElement("ol");
@@ -102,14 +129,38 @@ byId("card-generator").addEventListener("submit", event => {
 byId("card-csv").addEventListener("change", async event => {
   const [file] = event.target.files;
   if (!file) return;
+  spotifyExport = [];
+  byId("spotify-export-options").hidden = true;
   try {
-    if (file.size > 40000) throw new Error("Choose a CSV file under 40 KB.");
-    byId("card-songs").value = await file.text();
-    setText("bingo-tools-feedback", "CSV loaded. Review it before generating cards.");
+    if (/\.json$/i.test(file.name)) {
+      if (file.size > 8 * 1024 * 1024) throw new Error("Choose a Spotify Playlist JSON file under 8 MB.");
+      spotifyExport = readSpotifyPlaylists(await file.text());
+      const picker = byId("spotify-export-playlist");
+      picker.replaceChildren(...spotifyExport.map(({ name, songs }, index) => new Option(`${name} · ${songs.length} tracks`, index)));
+      byId("spotify-export-options").hidden = false;
+      setText("bingo-tools-feedback", "Select the playlist you want to use for this round.");
+    } else {
+      if (file.size > 40000) throw new Error("Choose a CSV file under 40 KB.");
+      loadCardSongs(await file.text());
+      setText("bingo-tools-feedback", "CSV loaded. Review it before generating cards.");
+    }
   } catch (error) {
-    setText("bingo-tools-feedback", error.message);
+    setText("bingo-tools-feedback", error instanceof SyntaxError ? "The Spotify export is not valid JSON." : error.message);
   } finally {
     event.target.value = "";
+  }
+});
+
+byId("spotify-export-use").addEventListener("click", () => {
+  const playlist = spotifyExport[byId("spotify-export-playlist").value];
+  if (!playlist) return;
+  try {
+    const rows = playlist.songs.map(song => song.map(value => '"' + value.replaceAll('"', '""') + '"').join(","));
+    loadCardSongs(["title,artist", ...rows].join("\n"));
+    const skipped = playlist.skipped ? ` ${playlist.skipped} entries without usable song data were skipped.` : "";
+    setText("bingo-tools-feedback", `${playlist.songs.length} tracks loaded from ${playlist.name}.${skipped}`);
+  } catch (error) {
+    setText("bingo-tools-feedback", error.message);
   }
 });
 
