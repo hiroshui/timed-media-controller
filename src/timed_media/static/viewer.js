@@ -7,11 +7,32 @@ let needsPin = false;
 let credits;
 let creditsFrame = 0;
 let playedListKey = "";
+let guestCodeKey = "";
 let pairAttempt = 0;
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 try { viewerToken = sessionStorage.getItem("timed-media-viewer-token") || ""; } catch {}
 
 function renderViewer(status) {
+  const guest = viewerElement("guests");
+  guest.hidden = !status.guest_qr || Boolean(status.welcome || status.credits || status.played_list);
+  if (!guest.hidden) {
+    const key = JSON.stringify(status.guest_qr);
+    if (key !== guestCodeKey) {
+      guestCodeKey = key;
+      const code = viewerElement("guest-qr");
+      code.width = code.height = status.guest_qr.length * 4;
+      const context = code.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, code.width, code.height);
+      context.fillStyle = "#000";
+      status.guest_qr.forEach((row, y) => row.forEach((filled, x) => {
+        if (filled) context.fillRect(x * 4, y * 4, 4, 4);
+      }));
+    }
+  }
+  const review = viewerElement("review");
+  review.hidden = !status.review_table;
+  review.textContent = status.review_table ? `Bingo at table ${status.review_table} · checking the card` : "";
   const stateLabels = {
     idle: "Ready", playing: "Playing", paused: "Paused", gap: "Between songs",
     transitioning: "Changing song", stopped: "Stopped", error: "Playback interrupted",
@@ -139,6 +160,8 @@ function refreshViewer() {
     viewerElement("display").hidden = true;
     viewerElement("welcome").hidden = true;
     viewerElement("played").hidden = true;
+    viewerElement("guests").hidden = true;
+    viewerElement("review").hidden = true;
     clearCredits();
     viewerElement("playlist").textContent = "Music Bingo";
     if (request.status === 401) {

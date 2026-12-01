@@ -185,6 +185,9 @@ function render(value) {
   byId("start").disabled = commandPending;
   byId("continue-round").hidden = state !== "error" || !song_number || !status.track;
   byId("continue-round").disabled = commandPending;
+  const queueFallback = byId("use-current-queue");
+  queueFallback.hidden = status.state !== "error" || !status.track || !planForQueue();
+  queueFallback.disabled = commandPending;
   byId("restore-round").hidden = !status.recovery_available;
   byId("restore-round").disabled = commandPending;
   byId("stop").disabled = commandPending || (!active && state !== "error");
@@ -278,6 +281,7 @@ function historyRow(entry, full) {
 }
 
 function renderPlaylistButtons() {
+  if (status) byId("use-current-queue").hidden = status.state !== "error" || !status.track || !planForQueue();
   const saved = playlists[roundSlot.value];
   const active = ["playing", "paused", "gap", "transitioning"].includes(status?.state);
   const canSwitch = status && "song_total" in status && status.state !== "transitioning"
@@ -300,6 +304,16 @@ function renderPlaylistButtons() {
   setText("round-help", help);
   byId("round-help").hidden = !help;
 }
+
+function planForQueue() { return playlists[roundSlot.value]; }
+
+byId("use-current-queue").addEventListener("click", async () => {
+  if (await confirmAction({
+    title: "Use the current Spotify queue?",
+    description: "Open the intended playlist in Spotify first. The app will use the queue Spotify already has loaded.",
+    confirmText: "Use current queue",
+  }) !== null) await playlistAction("use-current");
+});
 
 function renderPlaylists() {
   const selected = roundSlot.value || String(status?.round_slot ?? 1);

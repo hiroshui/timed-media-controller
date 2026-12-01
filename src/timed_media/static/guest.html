@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Call Bingo</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/access.css">
+  <script defer src="/static/guest.js"></script>
+</head>
+<body>
+  <main>
+    <section class="access-panel" aria-labelledby="guest-title">
+      <h2 id="guest-title">Call Bingo</h2>
+      <form id="guest-form">
+        <label for="guest-table">Table number</label>
+        <div class="access-actions">
+          <input id="guest-table" type="number" inputmode="numeric" min="1" max="99" required>
+          <button type="submit" class="primary">Bingo!</button>
+        </div>
+      </form>
+      <p id="guest-feedback" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

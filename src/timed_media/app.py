@@ -23,6 +23,7 @@ import qrcode
 import uvicorn
 
 from .audio import AudioOutputs, MacAudio, MockAudio
+from .bingo_tools import BingoTools, CardCheck, CardRequest, CardResult, Cards, CallSettings, GuestCall
 from .controller import Conflict, Controller, HistoryEntry, Round, Settings, State, Status, ViewerStatus
 from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend, Track
 from .ownership import player_ownership
@@ -37,7 +38,8 @@ TV_PAIR_START = "/api/tv-pair/start"
 TV_PAIR_CLAIM = "/api/tv-pair/claim"
 TV_PAIR_APPROVE = "/api/tv-pair/approve"
 PAIR_COOKIE = "timed-media-tv-approval"
-LOGIN_PATHS = {"/api/auth/host", "/api/auth/viewer", TV_PAIR_START, TV_PAIR_CLAIM}
+GUEST_CALL = "/api/bingo-tools/guest"
+LOGIN_PATHS = {"/api/auth/host", "/api/auth/viewer", TV_PAIR_START, TV_PAIR_CLAIM, GUEST_CALL}
 PAIR_TTL = 120
 MAX_TV_PAIRS = 32
 PIN_ATTEMPTS = 5
@@ -121,6 +123,16 @@ class HostDashboard(Status):
 
 class TVDashboard(ViewerStatus):
     session_estimate: SessionEstimate | None
+    guest_qr: list[list[bool]] | None = None
+    review_table: int | None = None
+
+
+class BingoToolsStatus(BaseModel):
+    deck: Cards | None
+    lan_enabled: bool
+    guest_enabled: bool
+    pending_tables: list[int]
+    round_pattern: str | None
 
 
 class PairingAddress(BaseModel):
@@ -169,6 +181,8 @@ def create_app(
     audio: MacAudio | MockAudio | None = MockAudio() if mock else None
     failed_attempts: dict[LoginRole, deque[float]] = {"host": deque(), "viewer": deque()}
     pending_tv_pairs: dict[str, PendingTVPair] = {}
+    bingo_tools = BingoTools()
+    guest_review_lock = asyncio.Lock()
     approval_cookie = secrets.token_urlsafe(32)
     phone_seen = tv_seen = float("-inf")
     pairing = []
@@ -368,7 +382,70 @@ def create_app(
     async def viewer_status() -> TVDashboard:
         view = controller.viewer_status()
         estimate = SessionEstimate.for_playlist(view.playlist_title, view.song_total, controller.config)
-        return TVDashboard(**view.model_dump(), session_estimate=estimate)
+        current = controller.status()
+        bingo_tools.sync(current)
+        review = bingo_tools.review_table if current.pause_reason == "bingo" else None
+        return TVDashboard(
+            **view.model_dump(), session_estimate=estimate, review_table=review,
+            guest_qr=guest_qr() if review is None else None,
+        )
+
+    def guest_qr() -> list[list[bool]] | None:
+        return guest_code if bingo_tools.room == guest_code_room else None
+
+    guest_code: list[list[bool]] | None = None
+    guest_code_room: str | None = None
+
+    @app.get("/api/bingo-tools")
+    async def bingo_tools_status() -> BingoToolsStatus:
+        current = controller.status()
+        bingo_tools.sync(current)
+        return BingoToolsStatus(
+            deck=bingo_tools.deck, lan_enabled=token is not None, guest_enabled=bingo_tools.room is not None,
+            pending_tables=[table for table, handled in bingo_tools.tables.items() if not handled],
+            round_pattern=current.winning_pattern,
+        )
+
+    @app.post("/api/bingo-tools/cards")
+    async def generate_bingo_cards(body: CardRequest) -> Cards:
+        return bingo_tools.generate(body, controller.status())
+
+    @app.post("/api/bingo-tools/check")
+    async def check_bingo_card(body: CardCheck) -> CardResult:
+        return bingo_tools.check(body, controller.status(), controller.history)
+
+    @app.put("/api/bingo-tools/guest")
+    async def enable_bingo_calls(body: CallSettings, request: Request) -> BingoToolsStatus:
+        nonlocal guest_code, guest_code_room
+        address = request.headers["host"].lower()
+        if not lan_ip(address.split(":", 1)[0]) and pairing:
+            address = pairing[0].base_url.removeprefix("http://")
+        if body.enabled and (token is None or not lan_ip(address.split(":", 1)[0])):
+            raise Conflict("Start in LAN mode to enable guest calls.")
+        bingo_tools.enable_calls(body.enabled, controller.status())
+        guest_code_room = bingo_tools.room
+        guest_code = qr_matrix(f"http://{address}/guest#room={guest_code_room}") if guest_code_room else None
+        return await bingo_tools_status()
+
+    @app.post(GUEST_CALL, status_code=204)
+    async def submit_bingo_call(body: GuestCall) -> Response:
+        bingo_tools.submit(body, controller.status())
+        return Response(status_code=204)
+
+    @app.post("/api/bingo-tools/calls/{table}/review")
+    async def review_bingo_call(table: int) -> Status:
+        async with guest_review_lock:
+            bingo_tools.sync(controller.status())
+            if bingo_tools.review_table is not None:
+                raise Conflict("Finish the current Bingo review before opening another.")
+            if bingo_tools.tables.get(table) is not False or bingo_tools.room_round is None:
+                raise Conflict("This call is no longer waiting.")
+            room = bingo_tools.room
+            result = await controller.command("bingo", expected_round=bingo_tools.room_round)
+            if bingo_tools.room == room:
+                bingo_tools.tables[table] = True
+                bingo_tools.review_table = table
+            return result
 
     @app.post("/api/viewer/reveal")
     async def viewer_reveal(disclosure: ViewerDisclosure) -> Status:
@@ -386,11 +463,15 @@ def create_app(
 
     @app.post("/api/session/start")
     async def start(config: Settings | None = None) -> Status:
-        return await controller.command("start", config)
+        result = await controller.command("start", config)
+        bingo_tools.sync(result)
+        return result
 
     @app.post("/api/session/{action}")
     async def session(action: Literal["pause", "resume", "restore", "stop"]) -> Status:
-        return await controller.command(action)
+        result = await controller.command(action)
+        bingo_tools.sync(result)
+        return result
 
     @app.post("/api/playback/{action}")
     async def playback(action: Literal["next", "previous", "restart", "full-song"]) -> Status:
@@ -426,6 +507,8 @@ def create_app(
     @app.post("/api/history/clear", status_code=204)
     async def clear() -> Response:
         await controller.clear()
+        bingo_tools.deck = None
+        bingo_tools.sync(controller.status())
         return Response(status_code=204)
 
     Slot = Annotated[int, RoutePath(ge=1, le=MAX_PLAYLISTS)]
@@ -498,21 +581,25 @@ def create_app(
         plan = store.get(slot)
         if plan.playlist != switch.playlist:
             raise Conflict("The playlist changed. Review the slot and try again.")
-        return await controller.start_playlist(
+        result = await controller.start_playlist(
             Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
             switch.config or plan.settings, expected_round=switch.expected_round,
         )
+        bingo_tools.sync(result)
+        return result
 
     @app.post("/api/playlists/{slot}/{action}")
     async def start_playlist(
         slot: Slot, action: Literal["start", "use-current"], config: Settings | None = None,
     ) -> Status:
         plan = store.get(slot)
-        return await controller.start_playlist(
+        result = await controller.start_playlist(
             Round(slot, plan.playlist, plan.name, plan.pattern, plan.song_total),
             config or plan.settings,
             use_current=(action == "use-current"),
         )
+        bingo_tools.sync(result)
+        return result
 
     @app.get("/api/audio")
     async def audio_status() -> AudioOutputs:
@@ -531,6 +618,10 @@ def create_app(
     @app.get("/viewer")
     async def viewer() -> FileResponse:
         return FileResponse(STATIC / "viewer.html")
+
+    @app.get("/guest")
+    async def guest() -> FileResponse:
+        return FileResponse(STATIC / "guest.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

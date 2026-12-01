@@ -37,7 +37,7 @@ Under **Between songs**, choose **Fade out and in** to replace the configured ga
 
 The web server saves the round and its history locally in `~/Library/Application Support/Timed Media Controller/round-state.json`. While playback is active it records progress about every two seconds and saves immediately after host actions. After an interruption or restart, select **Restore saved round**. Spotify must have the saved track selected. The round opens paused and waiting for **Resume**, which checks the track again. Explicitly stopping ends recovery for that round and keeps its history. Demo mode keeps history in memory.
 
-Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Use `./start.sh --mock --lan --port 18765` to rehearse phone and TV pairing on a trusted network while the main app stays on its usual port. Bingo-card creation is handled externally.
+Run `./start.sh --mock` to try the interface with demo tracks and no Spotify controls. Use `./start.sh --mock --lan --port 18765` to rehearse phone and TV pairing on a trusted network while the main app stays on its usual port. Existing paper cards work with the standard host workflow.
 
 ### Standalone macOS executable
 
@@ -75,6 +75,13 @@ Create a `playlists/` directory in the repository and drop one or more exported 
 - Give each player a distinct card generated from the playlist for that round. Announce the winning pattern before playback. A line usually means a row, column, or diagonal. For double or triple bingo, players complete two or three distinct lines on the same card. Other patterns include four corners and a full card. Agree on the free-space and tie rules in advance.
 - Play excerpts and have players mark each song they recognize. Around 20–30 seconds per excerpt is a common starting point. Run a practice excerpt if the group is new to the format.
 - When someone calls bingo, select **BINGO** and check their winning squares against the current round's played songs. If you announce a second pattern using the same cards, choose **Resume** so the played list and timer carry on. Start a new playlist round when you hand out a new set of cards. [Music Bingo Card Generator](https://musicbingogenerator.com/), [Music Bingo rules](https://www.music-bingo.org/), [Geeks Who Drink host handbook](https://sites.google.com/geekswhodrink.com/qmhandbook/music-bingo-handbook/hosting-a-music-bingo-event), [Fat City Music Bingo rules](https://www.fatcityentertainment.com/music-bingo-rules.html)
+
+### Optional cards and guest calls
+
+- Before starting a round, open **Bingo tools**, paste one `Title – Artist` per line or CSV text with `title,artist` headers, and choose a grid size and the number of cards. **Print cards / Save as PDF** opens the browser's print dialog. The deck belongs to the next round you start. It stays in memory while the server is running.
+- To verify a paper card, enter its number under **Check card**. The app matches title and artist against the round's played songs. If different track IDs share the same title and artist, check that cell manually. The host still confirms Bingo.
+- In LAN mode, the host can enable **Guest bingo calls** after starting a round. Guests scan the TV QR and enter a table number. The host opens a claim from the inbox to pause the round and show the review message on TV. Paper cards and calling out remain available.
+- If playlist start is refused, load the intended playlist in Spotify and choose **Use current Spotify queue** in the controller. A confirmation reminds you to check the queue.
 
 ## Phone remote
 

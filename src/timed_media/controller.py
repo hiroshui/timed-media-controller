@@ -1268,10 +1268,12 @@ class Controller:
         await self._begin(status, self._offset(), song_number=song_number, reuse_playing=True)
         self._transitioned_at = self.clock()
 
-    async def command(self, action: str, config: Settings | None = None) -> Status:
+    async def command(self, action: str, config: Settings | None = None, *, expected_round: int | None = None) -> Status:
         async with self._lock:
             if self._closed:
                 raise Conflict("The controller is shutting down.")
+            if expected_round is not None and expected_round != self._round_number:
+                raise Conflict("The round has changed.")
             try:
                 match action:
                     case "start":

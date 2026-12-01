@@ -225,3 +225,24 @@ summary { cursor: pointer; padding: .7rem 0; font-size: .9rem; }
   .dashboard { grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
   .timer { margin: 1rem 0 1.35rem; }
 }
+
+#bingo-tools textarea, #bingo-tools input[type="number"], #bingo-tools select { width: 100%; }
+#bingo-tools textarea { font: inherit; background: var(--well); color: inherit; padding: .5rem; border-radius: .4rem; }
+#bingo-tools form, #bingo-tools section { margin-block: .9rem; }
+#bingo-tools form button { margin-top: .55rem; }
+#guest-inbox { padding-left: 1.25rem; }
+#guest-inbox li { margin-block: .35rem; }
+.bingo-grid { display: grid; list-style: none; padding: 0; gap: .25rem; }
+.bingo-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.bingo-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bingo-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.bingo-grid li { border: 1px solid var(--line); padding: .3rem; overflow-wrap: anywhere; font-size: .75rem; }
+.bingo-grid li.heard { background: var(--accent); color: #172012; }
+@media print {
+  body.printing-cards { background: white; color: black; }
+  body.printing-cards main, body.printing-cards dialog { display: none; }
+  body.printing-cards #printed-cards[hidden] { display: block !important; }
+  #printed-cards article { break-after: page; break-inside: avoid; }
+  #printed-cards article:last-child { break-after: auto; }
+  #printed-cards li { min-height: 2.5cm; border-color: #444; font-size: 11pt; }
+}

@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/access.css">
   <script defer src="/static/estimate.js"></script>
   <script defer src="/static/app.js"></script>
+  <script defer src="/static/bingo-tools.js"></script>
 </head>
 <body>
   <main>
@@ -67,6 +68,7 @@
           <button id="stop" data-action="/api/session/stop">Stop</button>
         </div>
         <button id="continue-round" class="primary" type="button" data-action="/api/session/start" hidden>Continue this round</button>
+        <button id="use-current-queue" type="button" hidden>Use current Spotify queue</button>
         <button id="restore-round" type="button" data-action="/api/session/restore" hidden>Restore saved round</button>
         <p id="restore-track" class="field-help" hidden></p>
         <div class="track-actions">
@@ -92,6 +94,34 @@
       </section>
 
       <aside class="sidebar">
+        <details id="bingo-tools" class="panel">
+          <summary>Bingo tools (optional)</summary>
+          <form id="card-generator">
+            <label class="field-label" for="card-csv">Load a CSV file (optional)</label>
+            <input id="card-csv" type="file" accept=".csv,text/csv">
+            <label class="field-label" for="card-songs">Songs (one “Title – Artist” per line or CSV with title,artist)</label>
+            <textarea id="card-songs" rows="5" maxlength="40000" required></textarea>
+            <label class="field-label" for="card-count">Cards</label>
+            <input id="card-count" type="number" min="1" max="60" value="12" required>
+            <label class="field-label" for="card-size">Grid</label>
+            <select id="card-size"><option value="5">5 × 5</option><option value="4">4 × 4</option><option value="3">3 × 3</option></select>
+            <button type="submit">Generate cards</button>
+          </form>
+          <button id="print-cards" type="button" hidden>Print cards / Save as PDF</button>
+          <form id="card-verify" hidden>
+            <label class="field-label" for="card-number">Card number</label>
+            <input id="card-number" type="number" min="1" max="60" required>
+            <label class="field-label" for="card-pattern">Winning pattern</label>
+            <select id="card-pattern"><option>One line</option><option>Two lines</option><option>Three lines</option><option>Four corners</option><option>Full card</option></select>
+            <button type="submit">Check card</button>
+          </form>
+          <div id="card-result" role="status"></div>
+          <section aria-label="Guest bingo calls">
+            <label><input id="guest-calls" type="checkbox"> Enable guest bingo calls for this round</label>
+            <ul id="guest-inbox"></ul>
+          </section>
+          <p id="bingo-tools-feedback" role="status"></p>
+        </details>
         <section class="panel settings">
           <h2 id="settings-title">Session settings</h2>
           <form id="settings-form">
@@ -253,6 +283,7 @@
       </aside>
     </div>
   </main>
+  <section id="printed-cards" aria-label="Generated Bingo cards" hidden></section>
   <dialog id="action-dialog" aria-labelledby="action-title" aria-describedby="action-description">
     <form method="dialog">
       <h2 id="action-title"></h2>

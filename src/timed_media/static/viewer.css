@@ -102,3 +102,6 @@ button { background: #d7f88d; color: #202818; font-weight: 680; }
 #viewer-played-list li { padding: .55rem 0; border-bottom: 1px solid #353943; overflow-wrap: anywhere; }
 #viewer-played-list strong { display: block; font-size: clamp(1rem, 2vw, 1.45rem); }
 #viewer-played-list span { color: #c4c6cf; }
+#viewer-guests { margin: 1.15rem auto 0; width: fit-content; }
+#viewer-guest-qr { width: clamp(6rem, 17vh, 12rem); height: auto; image-rendering: pixelated; }
+#viewer-review { color: #facc89; font-size: clamp(1.2rem, 3vw, 2.2rem); font-weight: 700; }
