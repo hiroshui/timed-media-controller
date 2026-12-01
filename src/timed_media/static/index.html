@@ -158,7 +158,9 @@
                 <a id="pairing-phone"><canvas id="phone-code" aria-hidden="true"></canvas>Phone remote</a>
                 <a id="pairing-tv" target="_blank" rel="noopener"><canvas id="tv-code" aria-hidden="true"></canvas>TV viewer</a>
               </div>
-              <p class="field-help">Use the PINs shown in the launch terminal.</p>
+              <p class="field-help">The Host PIN is shown in the launch terminal.</p>
+              <button type="button" id="tv-pin-toggle" aria-controls="tv-pin-display" aria-expanded="false">Show TV PIN</button>
+              <p id="tv-pin-display" role="status" hidden></p>
             </div>
             <button type="button" id="preflight-next" disabled>Test track change</button>
             <p id="preflight-feedback" class="field-help" role="status"></p>

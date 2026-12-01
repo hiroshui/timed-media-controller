@@ -112,6 +112,24 @@ def test_preflight_has_role_protection_and_tests_a_track_without_starting_a_roun
         assert client.post("/api/preflight/next", headers=auth | CONTROL).status_code == 409
 
 
+def test_only_host_can_reveal_current_tv_pin():
+    host = "192.168.1.10:8765"
+    path = "/api/preflight/tv-pin"
+    app = create_app(
+        Controller(MockMediaBackend()), {host}, "host-token", mock=True, viewer_token="viewer-token",
+        pins={"host": "123456", "viewer": "012345"},
+    )
+    with TestClient(app, base_url=f"http://{host}", client=("192.168.1.11", 50000)) as client:
+        assert client.get(path).status_code == 401
+        assert client.get(path, headers={"Authorization": "Bearer viewer-token"}).status_code == 401
+        response = client.get(path, headers={"Authorization": "Bearer host-token"}).raise_for_status()
+        assert response.json() == {"pin": "012345"}
+        assert response.headers["Cache-Control"] == "no-store"
+    _, local = setup()
+    with local:
+        assert local.get(path).status_code == 404
+
+
 def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):
     from timed_media.playlists import PlaylistStore
 

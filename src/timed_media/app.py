@@ -246,6 +246,12 @@ def create_app(
     async def preflight_next() -> Track:
         return await controller.test_track_change()
 
+    @app.get("/api/preflight/tv-pin")
+    async def preflight_tv_pin() -> PinLogin:
+        if token is None or pins is None:
+            raise HTTPException(404, "The TV PIN is only available in LAN mode.")
+        return PinLogin(pin=pins["viewer"])
+
     @app.post("/api/auth/{role}")
     async def login(role: LoginRole, credentials: PinLogin) -> LoginSession:
         role_token = token if role == "host" else viewer_token

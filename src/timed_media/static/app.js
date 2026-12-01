@@ -34,6 +34,7 @@ let eventPending = false;
 let preflightPending = false;
 let trackTestPending = false;
 let pairingAddresses = [];
+let tvPinRequest = 0;
 
 function setText(id, value) {
   const element = byId(id);
@@ -57,6 +58,7 @@ async function api(path, method = "GET", data) {
     signal: AbortSignal.timeout(25000),
   });
   if (response.status === 401) {
+    hideTvPin();
     waitingForPin = true;
     byId("login").hidden = false;
     byId("dashboard").hidden = true;
@@ -516,6 +518,38 @@ function showPairingAddress() {
   drawPairingCode("tv-code", address.tv_qr);
 }
 
+function hideTvPin() {
+  tvPinRequest++;
+  const button = byId("tv-pin-toggle");
+  button.disabled = false;
+  button.setAttribute("aria-expanded", "false");
+  setText("tv-pin-toggle", "Show TV PIN");
+  byId("tv-pin-display").hidden = true;
+  setText("tv-pin-display", "");
+}
+
+async function toggleTvPin() {
+  const button = byId("tv-pin-toggle");
+  if (button.getAttribute("aria-expanded") === "true") {
+    hideTvPin();
+    return;
+  }
+  const request = ++tvPinRequest;
+  button.disabled = true;
+  try {
+    const { pin } = await api("/api/preflight/tv-pin");
+    if (request !== tvPinRequest || document.hidden || !byId("preflight").open) return;
+    setText("tv-pin-display", pin);
+    byId("tv-pin-display").hidden = false;
+    setText("tv-pin-toggle", "Hide TV PIN");
+    button.setAttribute("aria-expanded", "true");
+  } catch (error) {
+    if (request === tvPinRequest) setText("preflight-feedback", error.message);
+  } finally {
+    if (request === tvPinRequest) button.disabled = false;
+  }
+}
+
 async function refreshPreflight() {
   if (!byId("preflight").open || preflightPending || trackTestPending || waitingForPin) return;
   preflightPending = true;
@@ -819,7 +853,14 @@ byId("settings-form").addEventListener("input", () => {
 byId("settings-form").addEventListener("submit", (event) => void applySettings(event));
 byId("settings-apply-current").addEventListener("click", (event) => void applySettings(event, true));
 byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
-byId("preflight").addEventListener("toggle", refreshPreflight);
+byId("preflight").addEventListener("toggle", () => {
+  if (byId("preflight").open) void refreshPreflight();
+  else hideTvPin();
+});
+byId("tv-pin-toggle").addEventListener("click", toggleTvPin);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) hideTvPin();
+});
 byId("preflight-address").addEventListener("change", showPairingAddress);
 byId("preflight-next").addEventListener("click", testTrackChange);
 setInterval(refreshPreflight, 2500);
