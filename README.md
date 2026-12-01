@@ -92,6 +92,8 @@ Open the printed `/viewer` address in the TV browser on the same Wi-Fi. On Fire 
 
 To pair without typing a PIN on the TV, choose **Show phone pairing QR** on the TV's sign-in screen. Scan it on a phone signed in as host in the same browser and at the same Wi-Fi address, then tap **Approve TV**. The TV signs in with viewer access. The code expires after two minutes and can be used once. If the phone opens a different browser or private tab, sign in as host there before approving.
 
+To test on one Mac, sign in as host at the Wi-Fi address, open the TV view in another tab, generate the QR code, then select **Open approval link on this device**.
+
 Press **BINGO** to pause and check the winning card. Press the same button again to open **Sicher beenden?**. Enter the winner if desired, then choose **Gewinn bestätigen**. The TV shows the winner and thank-you message for four seconds, then lists the round's played songs once in chronological order at three seconds per title. A TV page reload joins the credits in progress.
 
 Use **Abspann überspringen** on the host dashboard to end the scrolling credits early. After the credits finish or are skipped, **Songliste am TV anzeigen** opens the complete list of played songs from the finished round. The same button hides it again.

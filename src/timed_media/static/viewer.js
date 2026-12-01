@@ -162,6 +162,7 @@ function signInViewer(token) {
   pairAttempt++;
   viewerElement("pairing").hidden = true;
   viewerElement("pair-code").hidden = true;
+  clearPairLink();
   viewerElement("pair-start").disabled = false;
   viewerElement("pair-start").textContent = "Show phone pairing QR";
   viewerElement("pair-status").textContent = "";
@@ -169,6 +170,12 @@ function signInViewer(token) {
   try { sessionStorage.setItem("timed-media-viewer-token", viewerToken); } catch {}
   needsPin = false;
   refreshViewer();
+}
+
+function clearPairLink() {
+  const link = viewerElement("pair-link");
+  link.hidden = true;
+  link.removeAttribute("href");
 }
 
 function tvPairRequest(action, data, complete) {
@@ -192,6 +199,7 @@ viewerElement("pair-start").addEventListener("click", () => {
   const note = viewerElement("pair-status");
   button.disabled = true;
   canvas.hidden = true;
+  clearPairLink();
   note.textContent = "Preparing pairing code…";
   tvPairRequest("start", {}, (status, data) => {
     if (attempt !== pairAttempt) return;
@@ -211,12 +219,16 @@ viewerElement("pair-start").addEventListener("click", () => {
       if (filled) context.fillRect(x * 6, y * 6, 6, 6);
     }));
     canvas.hidden = false;
+    const link = viewerElement("pair-link");
+    link.href = "/#pair-tv=" + encodeURIComponent(pair_id);
+    link.hidden = false;
     button.textContent = "Show new pairing QR";
     note.textContent = "Scan with your phone and tap Approve TV. The code lasts two minutes.";
     const poll = () => {
       if (attempt !== pairAttempt) return;
       if (Date.now() >= end) {
         canvas.hidden = true;
+        clearPairLink();
         note.textContent = "Pairing code expired. Show a new code or enter the TV PIN.";
         return;
       }
@@ -225,6 +237,7 @@ viewerElement("pair-start").addEventListener("click", () => {
         if (code === 200 && result && result.token) signInViewer(result.token);
         else if (code === 404) {
           canvas.hidden = true;
+          clearPairLink();
           note.textContent = "Pairing code expired. Show a new code or enter the TV PIN.";
         } else setTimeout(poll, 1000);
       });
