@@ -18,11 +18,12 @@ from fastapi import FastAPI, HTTPException, Path as RoutePath, Query, Request, R
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+import qrcode
 import uvicorn
 
 from .audio import AudioOutputs, MacAudio, MockAudio
 from .controller import Conflict, Controller, HistoryEntry, Round, Settings, State, Status, ViewerStatus
-from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend
+from .media import MediaError, MockMediaBackend, SpotifyAppleScriptBackend, Track
 from .ownership import player_ownership
 from .playlists import EventSettings, MAX_PLAYLISTS, Playlist, PlaylistBackup, PlaylistStore, SessionEstimate
 
@@ -34,6 +35,7 @@ LoginRole = Literal["host", "viewer"]
 LOGIN_PATHS = {"/api/auth/host", "/api/auth/viewer"}
 PIN_ATTEMPTS = 5
 PIN_WINDOW_SECONDS = 60
+CLIENT_RECENT_SECONDS = 8
 
 
 class PinLogin(BaseModel):
@@ -93,6 +95,31 @@ class HostDashboard(Status):
 class TVDashboard(ViewerStatus):
     session_estimate: SessionEstimate | None
 
+
+class PairingAddress(BaseModel):
+    base_url: str
+    phone_qr: list[list[bool]]
+    tv_qr: list[list[bool]]
+
+
+class Preflight(BaseModel):
+    player_available: bool
+    player_state: str | None
+    output: str | None
+    output_error: str | None
+    lan_enabled: bool
+    phone_connected: bool
+    tv_connected: bool
+    pairing: list[PairingAddress]
+    track_test_available: bool
+
+
+def qr_matrix(url: str) -> list[list[bool]]:
+    code = qrcode.QRCode()
+    code.add_data(url)
+    return code.get_matrix()
+
+
 def lan_ip(value: str) -> bool:
     try:
         return any(ip_address(value) in network for network in LAN_NETWORKS)
@@ -114,6 +141,13 @@ def create_app(
     audio_lock = asyncio.Lock()
     audio: MacAudio | MockAudio | None = MockAudio() if mock else None
     failed_attempts: dict[LoginRole, deque[float]] = {"host": deque(), "viewer": deque()}
+    phone_seen = tv_seen = float("-inf")
+    pairing = []
+    if token is not None:
+        for authority in sorted(hosts):
+            if lan_ip(authority.split(":", 1)[0]):
+                url = f"http://{authority}"
+                pairing.append(PairingAddress(base_url=url, phone_qr=qr_matrix(url), tv_qr=qr_matrix(url + "/viewer")))
 
     def audio_backend() -> MacAudio | MockAudio:
         nonlocal audio
@@ -139,6 +173,7 @@ def create_app(
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
+        nonlocal phone_seen, tv_seen
         authorities = request.headers.getlist("host")
         host = authorities[0].lower() if len(authorities) == 1 else ""
         origins = request.headers.getlist("origin")
@@ -164,6 +199,11 @@ def create_app(
             ) != ["1"]:
                 return JSONResponse({"detail": "Missing control request header."}, 403)
         response = await call_next(request)
+        if response.status_code == 200 and request.method == "GET":
+            if request.url.path == "/api/status" and peer != "127.0.0.1":
+                phone_seen = time.monotonic()
+            elif request.url.path == "/api/viewer":
+                tv_seen = time.monotonic()
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -183,6 +223,28 @@ def create_app(
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/preflight")
+    async def preflight() -> Preflight:
+        output = output_error = None
+        try:
+            async with audio_lock:
+                devices = await asyncio.to_thread(lambda: audio_backend().outputs())
+            output = next((device.name for device in devices.devices if device.id == devices.selected), None)
+        except MediaError as exc:
+            output_error = str(exc)
+        current = controller.status()
+        now = time.monotonic()
+        return Preflight(
+            player_available=current.player_available, player_state=current.player_state, output=output,
+            output_error=output_error, lan_enabled=token is not None,
+            phone_connected=now - phone_seen < CLIENT_RECENT_SECONDS, tv_connected=now - tv_seen < CLIENT_RECENT_SECONDS,
+            pairing=pairing, track_test_available=controller.can_test_track_change(),
+        )
+
+    @app.post("/api/preflight/next")
+    async def preflight_next() -> Track:
+        return await controller.test_track_change()
 
     @app.post("/api/auth/{role}")
     async def login(role: LoginRole, credentials: PinLogin) -> LoginSession:

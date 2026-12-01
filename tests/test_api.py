@@ -3,7 +3,7 @@ import pytest
 
 from timed_media.app import create_app
 from timed_media.controller import Controller, State
-from timed_media.media import MockMediaBackend
+from timed_media.media import MockMediaBackend, PlayerStatus
 
 CONTROL = {"X-Timed-Media-Control": "1"}
 
@@ -83,6 +83,33 @@ def test_loopback_mode_rejects_remote_and_missing_control_header():
         assert local.post("/api/session/start").status_code == 403
     with remote:
         assert remote.get("/api/status").status_code == 403
+
+
+def test_preflight_has_role_protection_and_tests_a_track_without_starting_a_round():
+    host = "192.168.1.10:8765"
+    media = MockMediaBackend()
+    controller = Controller(media)
+    controller.player = PlayerStatus("paused", media.tracks[0])
+    app = create_app(controller, {host}, "host-secret", mock=True, viewer_token="viewer-secret")
+    auth = {"Authorization": "Bearer host-secret"}
+    viewer = {"Authorization": "Bearer viewer-secret"}
+    with TestClient(app, base_url=f"http://{host}", client=("192.168.1.11", 50000)) as client:
+        assert client.get("/api/preflight", headers=viewer).status_code == 401
+        assert client.post("/api/preflight/next", headers=viewer | CONTROL).status_code == 401
+        assert client.post("/api/preflight/next", headers=auth).status_code == 403
+        assert client.get("/api/status", headers=auth).status_code == 200
+        assert client.get("/api/viewer", headers=viewer).status_code == 200
+        check = client.get("/api/preflight", headers=auth).raise_for_status().json()
+        assert check["phone_connected"] and check["tv_connected"] and check["track_test_available"]
+        assert check["output"] and check["pairing"][0]["base_url"] == f"http://{host}"
+        assert check["pairing"][0]["phone_qr"] != check["pairing"][0]["tv_qr"]
+        assert "secret" not in str(check)
+        switched = client.post("/api/preflight/next", headers=auth | CONTROL).raise_for_status()
+        assert switched.json()["id"] == media.tracks[1].id
+        status = client.get("/api/status", headers=auth).json()
+        assert status["state"] == "idle" and status["player_state"] == "paused" and status["history_count"] == 0
+        client.post("/api/session/start", headers=auth | CONTROL).raise_for_status()
+        assert client.post("/api/preflight/next", headers=auth | CONTROL).status_code == 409
 
 
 def test_shared_rounds_can_be_replayed_with_fresh_song_numbers(tmp_path):

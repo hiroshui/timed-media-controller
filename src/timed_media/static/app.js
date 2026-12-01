@@ -31,6 +31,9 @@ let selectedAudio = "";
 let eventSettings;
 let eventDirty = false;
 let eventPending = false;
+let preflightPending = false;
+let trackTestPending = false;
+let pairingAddresses = [];
 
 function setText(id, value) {
   const element = byId(id);
@@ -489,6 +492,71 @@ function renderEventSettings() {
   byId("event-save").disabled = eventPending || !eventDirty;
 }
 
+function drawPairingCode(id, matrix) {
+  const canvas = byId(id);
+  canvas.width = canvas.height = matrix.length * 3;
+  const context = canvas.getContext("2d");
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#000";
+  matrix.forEach((row, y) => row.forEach((filled, x) => {
+    if (filled) context.fillRect(x * 3, y * 3, 3, 3);
+  }));
+}
+
+function showPairingAddress() {
+  const address = pairingAddresses.find(({ base_url }) => base_url === byId("preflight-address").value);
+  if (!address) return;
+  byId("pairing-phone").href = address.base_url;
+  byId("pairing-tv").href = address.base_url + "/viewer";
+  drawPairingCode("phone-code", address.phone_qr);
+  drawPairingCode("tv-code", address.tv_qr);
+}
+
+async function refreshPreflight() {
+  if (!byId("preflight").open || preflightPending || trackTestPending || waitingForPin) return;
+  preflightPending = true;
+  try {
+    const check = await api("/api/preflight");
+    setText("preflight-player", check.player_available ? `Player reachable · ${check.player_state}` : "Player unavailable");
+    setText("preflight-output", `Mac audio output · ${check.output || check.output_error || "Unknown"}`);
+    setText("preflight-clients", check.lan_enabled
+      ? `Phone remote · ${check.phone_connected ? "Active" : "Waiting"} · TV viewer · ${check.tv_connected ? "Active" : "Waiting"}`
+      : "Local only · start with --lan to connect a phone or TV");
+    byId("preflight-pairing").hidden = !check.pairing.length;
+    if (JSON.stringify(pairingAddresses) !== JSON.stringify(check.pairing)) {
+      pairingAddresses = check.pairing;
+      const select = byId("preflight-address");
+      select.replaceChildren(...pairingAddresses.map(({ base_url }) => new Option(base_url, base_url)));
+      if (pairingAddresses.some(({ base_url }) => base_url === location.origin)) select.value = location.origin;
+      showPairingAddress();
+    }
+    byId("preflight-next").disabled = !check.track_test_available || commandPending || trackTestPending;
+  } catch (error) {
+    setText("preflight-player", error.message);
+    byId("preflight-next").disabled = true;
+  } finally {
+    preflightPending = false;
+  }
+}
+
+async function testTrackChange() {
+  if (trackTestPending || commandPending) return;
+  if (!window.confirm("Test the next track? Spotify may briefly play it before pausing.")) return;
+  trackTestPending = true;
+  byId("preflight-next").disabled = true;
+  try {
+    const track = await api("/api/preflight/next", "POST");
+    setText("preflight-feedback", `Track changed to ${track.title}. Player paused.`);
+  } catch (error) {
+    setText("preflight-feedback", error.message);
+  } finally {
+    trackTestPending = false;
+    void refreshPreflight();
+    void refresh();
+  }
+}
+
 async function runEventAction(save) {
   if (eventPending || !eventSettings) return;
   const feedback = byId("event-feedback");
@@ -748,6 +816,10 @@ byId("settings-form").addEventListener("input", () => {
 byId("settings-form").addEventListener("submit", (event) => void applySettings(event));
 byId("settings-apply-current").addEventListener("click", (event) => void applySettings(event, true));
 byId("viewer-reveal").addEventListener("click", toggleViewerReveal);
+byId("preflight").addEventListener("toggle", refreshPreflight);
+byId("preflight-address").addEventListener("change", showPairingAddress);
+byId("preflight-next").addEventListener("click", testTrackChange);
+setInterval(refreshPreflight, 2500);
 byId("event-form").addEventListener("input", () => {
   eventDirty = true;
   renderEventSettings();

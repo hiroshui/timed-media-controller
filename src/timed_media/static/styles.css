@@ -177,6 +177,11 @@ input[type="checkbox"] { width: 1.05rem; height: 1.05rem; margin: 0; accent-colo
 .round-panel #round-total { width: min(100%, 10rem); flex: 1; }
 #round-total-field .form-row { justify-content: start; }
 #audio-device { width: 100%; }
+#preflight-address { width: 100%; }
+#pairing-codes { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .65rem; }
+#pairing-codes a { color: inherit; text-align: center; font-size: .85rem; }
+#pairing-codes canvas { display: block; width: 6rem; height: auto; margin-bottom: .25rem; image-rendering: pixelated; }
+#preflight-next { margin-top: .35rem; }
 .round-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
 .viewer-controls { justify-content: space-between; align-items: center; }
 .viewer-controls a { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); }

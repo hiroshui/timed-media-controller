@@ -898,6 +898,31 @@ class Controller:
             assert isinstance(self.media, PlaylistBackend)
             await self.media.show_playlist(playlist)
 
+    def can_test_track_change(self) -> bool:
+        return (
+            self.state in {State.IDLE, State.STOPPED} and self._recovery is None and not self._closed
+            and self.player is not None and self.player.state != "playing" and self.player.track is not None
+        )
+
+    async def test_track_change(self) -> Track:
+        async with self._lock:
+            if not self.can_test_track_change():
+                raise Conflict("Stop the round and pause Spotify before testing a track change.")
+            before = await self._probe()
+            if before.state == "playing":
+                raise Conflict("Pause Spotify before testing a track change.")
+            self._track(before)
+            try:
+                await self._move("next", before)
+            finally:
+                paused = await self._pause_player()
+                self._needs_pause = False
+            track = self._track(paused)
+            if before.track and track.id == before.track.id:
+                raise MediaError("Spotify did not confirm a different track.")
+            self._confirmed_playlist = None
+            return track
+
     def _check_playlist_ready(self, *, allow_active: bool = False) -> None:
         if self._closed:
             raise Conflict("The controller is shutting down.")
@@ -1234,6 +1259,8 @@ class Controller:
                     if self._checkpoint_path is not None:
                         if self.state in {State.PLAYING, State.GAP}:
                             await self._pause("host")
+                        elif self._needs_pause and self.state in {State.STOPPED, State.IDLE}:
+                            await self._pause_player()
                         if self._current_song is not None or self.history:
                             self._save_checkpoint()
                         await self._restore_volume()

@@ -145,6 +145,23 @@
           <div class="privacy">
             <label><input id="privacy" type="checkbox"> Audience mode</label>
           </div>
+          <details id="preflight">
+            <summary>Preflight check</summary>
+            <p id="preflight-player" class="field-help">Checking the player…</p>
+            <p id="preflight-output" class="field-help"></p>
+            <p id="preflight-clients" class="field-help"></p>
+            <div id="preflight-pairing" hidden>
+              <label class="field-label" for="preflight-address">Wi-Fi address</label>
+              <select id="preflight-address"></select>
+              <div id="pairing-codes">
+                <a id="pairing-phone"><canvas id="phone-code" aria-hidden="true"></canvas>Phone remote</a>
+                <a id="pairing-tv" target="_blank" rel="noopener"><canvas id="tv-code" aria-hidden="true"></canvas>TV viewer</a>
+              </div>
+              <p class="field-help">Use the PINs shown in the launch terminal.</p>
+            </div>
+            <button type="button" id="preflight-next" disabled>Test track change</button>
+            <p id="preflight-feedback" class="field-help" role="status"></p>
+          </details>
           <details id="audio-panel">
             <summary>Mac audio output</summary>
             <label class="field-label" for="audio-device">Speaker connected to this Mac</label>
